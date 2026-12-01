@@ -18,8 +18,8 @@ service firebase.storage {
     }
 
     // 1. Highlights Promotional Banners (1080x540 px)
-    // Public read for customer app; Super Admin write
-    match /highlights/{fileName} {
+    // Public read for customer app; Super Admin write (covers global, societies, and marketplace paths)
+    match /highlights/{allPaths=**} {
       allow read: if true;
       allow write: if isSuperAdmin() && isValidImage();
     }

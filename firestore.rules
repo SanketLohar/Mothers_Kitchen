@@ -65,6 +65,11 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isSuperAdmin() || isAuthenticated();
       }
+
+      match /marketplace_highlights/{highlightId} {
+        allow read: if true;
+        allow write: if isSuperAdmin() || isAuthenticated();
+      }
     }
 
     // 3. Customers Collection
@@ -82,8 +87,23 @@ service cloud.firestore {
     }
 
     // 5. Customer App Highlights (Promotional Banners)
-    // Both global (app_highlights) and legacy/society paths
+    // Both global (app_highlights / marketplace_highlights) and society collectionGroup paths
     match /app_highlights/{highlightId} {
+      allow read: if true;
+      allow write: if isSuperAdmin() || isAuthenticated();
+    }
+
+    match /marketplace_highlights/{highlightId} {
+      allow read: if true;
+      allow write: if isSuperAdmin() || isAuthenticated();
+    }
+
+    match /{path=**}/highlights/{highlightId} {
+      allow read: if true;
+      allow write: if isSuperAdmin() || isAuthenticated();
+    }
+
+    match /{path=**}/marketplace_highlights/{highlightId} {
       allow read: if true;
       allow write: if isSuperAdmin() || isAuthenticated();
     }

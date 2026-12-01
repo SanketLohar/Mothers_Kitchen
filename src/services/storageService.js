@@ -106,11 +106,16 @@ export async function uploadChefProfilePhoto(fileOrBlob, userId, isSeller = fals
 
 /**
  * Uploads a highlight banner to Firebase Storage in WebP format under:
- * - Global: `highlights/global/slot_{slotNumber}_{timestamp}.webp`
- * - Society: `highlights/societies/{societyId}/slot_{slotNumber}_{timestamp}.webp`
+ * - Mother's Kitchen Global: `highlights/global/slot_{slotNumber}_{timestamp}.webp`
+ * - Mother's Kitchen Society: `highlights/societies/{societyId}/slot_{slotNumber}_{timestamp}.webp`
+ * - Marketplace Global: `highlights/marketplace/global/slot_{slotNumber}_{timestamp}.webp`
+ * - Marketplace Society: `highlights/marketplace/societies/{societyId}/slot_{slotNumber}_{timestamp}.webp`
  * Returns the permanent HTTPS downloadURL.
  */
-export async function uploadHighlightBanner(fileOrBlob, { scope = "global", societyId = "", slotNumber = 1 } = {}) {
+export async function uploadHighlightBanner(
+  fileOrBlob,
+  { scope = "global", societyId = "", slotNumber = 1, section = "mothers_kitchen" } = {}
+) {
   if (!isFirebaseConfigured || !storage) {
     throw new Error("Firebase Storage is not configured. Please check your Firebase configuration.");
   }
@@ -122,18 +127,20 @@ export async function uploadHighlightBanner(fileOrBlob, { scope = "global", soci
     quality: 0.85,
   });
 
+  const basePrefix = section === "marketplace" ? "highlights/marketplace" : "highlights";
   let storagePath = "";
   if (scope === "society" && societyId) {
     const cleanSocId = societyId.replace(/[^A-Za-z0-9_-]/g, "");
-    storagePath = `highlights/societies/${cleanSocId}/slot_${slotNumber}_${Date.now()}.webp`;
+    storagePath = `${basePrefix}/societies/${cleanSocId}/slot_${slotNumber}_${Date.now()}.webp`;
   } else {
-    storagePath = `highlights/global/slot_${slotNumber}_${Date.now()}.webp`;
+    storagePath = `${basePrefix}/global/slot_${slotNumber}_${Date.now()}.webp`;
   }
 
   const storageRef = ref(storage, storagePath);
   const metadata = {
     contentType: "image/webp",
     customMetadata: {
+      section,
       scope,
       societyId: societyId || "global",
       slotNumber: String(slotNumber),

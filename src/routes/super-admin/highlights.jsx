@@ -4,21 +4,18 @@ import { Shell } from "@/components/dashboard/Shell";
 import {
   Sparkles,
   Upload,
-  Image as ImageIcon,
   Trash2,
-  CheckCircle2,
   Smartphone,
   Eye,
   Info,
-  RefreshCw,
-  Sliders,
   Save,
   Globe,
   Building2,
-  MapPin,
   Filter,
   ChevronDown,
   ChevronUp,
+  UtensilsCrossed,
+  ShoppingBag,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -46,6 +43,7 @@ import {
 import { toast } from "sonner";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
+  HIGHLIGHT_SECTIONS,
   subscribeToHighlights,
   saveHighlightSlot,
   subscribeToSocietyHighlights,
@@ -59,39 +57,302 @@ export const Route = createFileRoute("/super-admin/highlights")({
   component: HighlightsPage,
 });
 
-const EMPTY_SLOTS = [1, 2, 3, 4].map((slot) => ({
-  slotNumber: slot,
-  title: "",
-  subtitle: "",
-  imageUrl: "",
-  isActive: false,
-}));
+const createEmptySlots = () =>
+  [1, 2, 3, 4].map((slot) => ({
+    slotNumber: slot,
+    title: "",
+    subtitle: "",
+    imageUrl: "",
+    isActive: false,
+  }));
 
-const LOCAL_STORAGE_KEY = "mk_last_selected_society_highlights";
+const SECTION_META = {
+  [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: {
+    label: "Mother's Kitchen",
+    storageKey: "mk_last_selected_society_highlights",
+    globalHeading: "Global Customer Home Slider Configuration",
+    globalDescription:
+      "These 4 banners cycle globally for all customers across all societies. Recommended ratio: 2:1 (1080 x 540 px).",
+    societyPrefix: "Managing Highlights for:",
+    societyDescriptionSuffix: "Residents of this society will see these 4 banners in their home carousel.",
+    previewPrefix: "Customer App",
+    emptyCardLabel: "Global Banner",
+  },
+  [HIGHLIGHT_SECTIONS.MARKETPLACE]: {
+    label: "Marketplace",
+    storageKey: "mk_last_selected_society_marketplace_highlights",
+    globalHeading: "Marketplace Global Home Slider Configuration",
+    globalDescription:
+      "These 4 Marketplace banners cycle globally across all societies. Recommended ratio: 2:1 (1080 x 540 px).",
+    societyPrefix: "Managing Marketplace Highlights for:",
+    societyDescriptionSuffix: "Residents of this society will see these 4 Marketplace banners in their carousel.",
+    previewPrefix: "Marketplace",
+    emptyCardLabel: "Marketplace Banner",
+  },
+};
+
+function mergeRemoteWithDirtyLocal(remoteList, prevList) {
+  return remoteList.map((remote) => {
+    const local = prevList.find((p) => p.slotNumber === remote.slotNumber);
+    if (local?.isDirty) {
+      return { ...remote, ...local };
+    }
+    return { ...remote, isDirty: false };
+  });
+}
+
+function compressBannerToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const maxW = 1080;
+        const maxH = 540;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxW || h > maxH) {
+          const ratio = Math.min(maxW / w, maxH / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        try {
+          resolve(canvas.toDataURL("image/webp", 0.85));
+        } catch {
+          resolve(canvas.toDataURL("image/jpeg", 0.85));
+        }
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function HighlightSlotCard({
+  slot,
+  idPrefix,
+  defaultTitle,
+  uploadLabel,
+  titlePlaceholder,
+  subtitlePlaceholder,
+  previewScope,
+  isSaving,
+  onToggleActive,
+  onSelectImage,
+  onRemoveImage,
+  onUpdateText,
+  onSave,
+  onInspect,
+}) {
+  return (
+    <Card className="border-border overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-shadow">
+      <CardHeader className="p-4 pb-3 border-b border-border/70 bg-card">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Badge className="bg-primary text-primary-foreground font-bold text-xs py-0.5 px-2 shrink-0 whitespace-nowrap">
+              Slot #{slot.slotNumber}
+            </Badge>
+            <CardTitle
+              className="text-sm font-bold truncate text-foreground min-w-0"
+              title={slot.title || defaultTitle}
+            >
+              {slot.title || defaultTitle}
+            </CardTitle>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-muted-foreground select-none">Active</span>
+            <Switch
+              checked={slot.isActive}
+              onCheckedChange={() => onToggleActive(slot.slotNumber)}
+            />
+          </div>
+        </div>
+      </CardHeader>
+
+      <CardContent className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col justify-between">
+        {/* Image Preview Box — 2:1 Aspect Ratio (1080 x 540) */}
+        <div className="relative aspect-[2/1] w-full rounded-xl overflow-hidden border border-border bg-muted/60 flex items-center justify-center group shrink-0 shadow-inner">
+          {slot.imageUrl ? (
+            <>
+              <img
+                src={slot.imageUrl}
+                alt={slot.title}
+                className="size-full object-cover transition-transform duration-300 group-hover:scale-102"
+              />
+              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 p-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    onInspect({
+                      url: slot.imageUrl,
+                      title: slot.title || `${defaultTitle}`,
+                      subtitle: slot.subtitle || "",
+                      slotNumber: slot.slotNumber,
+                      scope: previewScope,
+                    })
+                  }
+                  className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
+                >
+                  <Eye className="size-3.5 text-primary" />
+                  <span>Preview</span>
+                </Button>
+
+                <label className="cursor-pointer">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => onSelectImage(slot.slotNumber, e)}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs px-2.5 gap-1 pointer-events-none bg-card/90 shadow-sm"
+                  >
+                    <Upload className="size-3.5" />
+                    <span>Replace</span>
+                  </Button>
+                </label>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => onRemoveImage(slot.slotNumber)}
+                  className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
+                >
+                  <Trash2 className="size-3.5" />
+                  <span>Clear</span>
+                </Button>
+              </div>
+            </>
+          ) : (
+            <label className="flex flex-col items-center justify-center size-full cursor-pointer hover:bg-muted/80 transition-colors p-4 text-center">
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => onSelectImage(slot.slotNumber, e)}
+              />
+              <div className="size-11 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-2 shadow-2xs">
+                <Upload className="size-5" />
+              </div>
+              <span className="text-sm font-bold text-foreground">{uploadLabel}</span>
+              <span className="text-xs text-muted-foreground mt-1">
+                Recommended: 1080 x 540 px (PNG, JPG, WebP)
+              </span>
+            </label>
+          )}
+        </div>
+
+        {/* Text Fields */}
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label htmlFor={`${idPrefix}-title-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">
+              Banner Title
+            </Label>
+            <Input
+              id={`${idPrefix}-title-${slot.slotNumber}`}
+              placeholder={titlePlaceholder}
+              value={slot.title}
+              onChange={(e) => onUpdateText(slot.slotNumber, "title", e.target.value)}
+              className="h-9 text-xs sm:text-sm"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${idPrefix}-sub-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">
+              Subtitle / Promotional Caption
+            </Label>
+            <Input
+              id={`${idPrefix}-sub-${slot.slotNumber}`}
+              placeholder={subtitlePlaceholder}
+              value={slot.subtitle}
+              onChange={(e) => onUpdateText(slot.slotNumber, "subtitle", e.target.value)}
+              className="h-9 text-xs sm:text-sm"
+            />
+          </div>
+        </div>
+
+        {/* Save Slot Button */}
+        <div className="pt-2">
+          <Button
+            size="default"
+            variant={slot.isDirty ? "default" : "outline"}
+            disabled={!slot.isDirty || isSaving}
+            onClick={() => onSave(slot.slotNumber)}
+            className={`h-9 text-xs font-bold px-3 gap-2 rounded-xl w-full justify-center transition-all shadow-2xs ${
+              slot.isDirty
+                ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm cursor-pointer"
+                : "opacity-40 cursor-not-allowed bg-muted/20 text-muted-foreground border-border/50 pointer-events-auto"
+            }`}
+          >
+            <Save className="size-3.5" />
+            <span>
+              {isSaving
+                ? "Saving Slot..."
+                : slot.isDirty
+                ? "Save Banner Changes *"
+                : "Save Banner Changes"}
+            </span>
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 export function HighlightsPage() {
-  // Tabs: "global" | "society"
+  // Top Panel: "mothers_kitchen" | "marketplace"
+  const [activeSection, setActiveSection] = useState(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
+  // Scope Tabs: "global" | "society"
   const [activeScopeTab, setActiveScopeTab] = useState("global");
 
-  // Global highlights state
-  const [highlights, setHighlights] = useState(EMPTY_SLOTS);
-  const [savingSlot, setSavingSlot] = useState(null);
+  // Global highlights per section
+  const [globalBySection, setGlobalBySection] = useState({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: createEmptySlots(),
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: createEmptySlots(),
+  });
+  const [savingGlobalKey, setSavingGlobalKey] = useState(null);
 
-  // Society cascading selectors & state
+  // Society cascading selectors & state per section
   const [societiesList, setSocietiesList] = useState([]);
-  const [selectedCity, setSelectedCity] = useState("all");
-  const [selectedArea, setSelectedArea] = useState("all");
-  const [selectedSocietyId, setSelectedSocietyId] = useState("");
-  const [societyHighlights, setSocietyHighlights] = useState(EMPTY_SLOTS);
-  const [savingSocietySlot, setSavingSocietySlot] = useState(null);
+  const [societySelectionBySection, setSocietySelectionBySection] = useState({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: { city: "all", area: "all", societyId: "" },
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: { city: "all", area: "all", societyId: "" },
+  });
+  const [societyBySection, setSocietyBySection] = useState({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: createEmptySlots(),
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: createEmptySlots(),
+  });
+  const [savingSocietyKey, setSavingSocietyKey] = useState(null);
 
-  // Map of all configured society highlights across the system: { [societyId]: [slot1..4] }
-  const [configuredSocietiesMap, setConfiguredSocietiesMap] = useState({});
-  const autoSelectedRef = useRef(false);
+  // All configured society highlights across the system per section: { [section]: { [societyId]: [slot1..4] } }
+  const [configuredMapBySection, setConfiguredMapBySection] = useState({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: {},
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: {},
+  });
+  const autoSelectedRef = useRef({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: false,
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: false,
+  });
 
-  // Quick-access bar independent filters for "Societies with Highlights"
-  const [quickFilterCity, setQuickFilterCity] = useState("all");
-  const [quickFilterArea, setQuickFilterArea] = useState("all");
+  // Quick-access bar independent filters per section
+  const [quickFilterBySection, setQuickFilterBySection] = useState({
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: { city: "all", area: "all" },
+    [HIGHLIGHT_SECTIONS.MARKETPLACE]: { city: "all", area: "all" },
+  });
 
   // Dropdown collapse/expand and Show More state for configured societies list
   const [isHighlightsListOpen, setIsHighlightsListOpen] = useState(false);
@@ -104,28 +365,29 @@ export function HighlightsPage() {
   // Full-resolution single banner inspection dialog
   const [inspectingBanner, setInspectingBanner] = useState(null);
 
-  // Subscribe to Global highlights from Firestore
+  // Convenience accessors for currently active section
+  const sectionMeta = SECTION_META[activeSection];
+  const highlights = globalBySection[activeSection];
+  const societyHighlights = societyBySection[activeSection];
+  const configuredSocietiesMap = configuredMapBySection[activeSection];
+  const { city: selectedCity, area: selectedArea, societyId: selectedSocietyId } =
+    societySelectionBySection[activeSection];
+  const { city: quickFilterCity, area: quickFilterArea } = quickFilterBySection[activeSection];
+
+  // Subscribe to Global highlights for BOTH Mother's Kitchen & Marketplace
   useEffect(() => {
-    const unsub = subscribeToHighlights((list) => {
-      if (list && list.length) {
-        setHighlights((prev) => {
-          return list.map((remote) => {
-            const local = prev.find((p) => p.slotNumber === remote.slotNumber);
-            if (local?.isDirty) {
-              return {
-                ...remote,
-                ...local,
-              };
-            }
-            return {
-              ...remote,
-              isDirty: false,
-            };
-          });
-        });
-      }
-    });
-    return () => unsub();
+    const sections = [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN, HIGHLIGHT_SECTIONS.MARKETPLACE];
+    const unsubs = sections.map((section) =>
+      subscribeToHighlights((list) => {
+        if (list && list.length) {
+          setGlobalBySection((prev) => ({
+            ...prev,
+            [section]: mergeRemoteWithDirtyLocal(list, prev[section]),
+          }));
+        }
+      }, section)
+    );
+    return () => unsubs.forEach((u) => u());
   }, []);
 
   // Subscribe to societies for cascading filter dropdowns
@@ -136,12 +398,18 @@ export function HighlightsPage() {
     return () => unsubSocieties();
   }, []);
 
-  // Subscribe to all society highlights system-wide
+  // Subscribe to all society highlights system-wide for BOTH sections
   useEffect(() => {
-    const unsubAll = subscribeToAllSocietyHighlights((map) => {
-      setConfiguredSocietiesMap(map || {});
-    });
-    return () => unsubAll();
+    const sections = [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN, HIGHLIGHT_SECTIONS.MARKETPLACE];
+    const unsubs = sections.map((section) =>
+      subscribeToAllSocietyHighlights((map) => {
+        setConfiguredMapBySection((prev) => ({
+          ...prev,
+          [section]: map || {},
+        }));
+      }, section)
+    );
+    return () => unsubs.forEach((u) => u());
   }, []);
 
   // Distinct cities from registered societies
@@ -151,9 +419,10 @@ export function HighlightsPage() {
 
   // Distinct areas filtered by selected city
   const availableAreas = useMemo(() => {
-    const filtered = selectedCity === "all"
-      ? societiesList
-      : societiesList.filter((s) => s.city === selectedCity);
+    const filtered =
+      selectedCity === "all"
+        ? societiesList
+        : societiesList.filter((s) => s.city === selectedCity);
     return Array.from(new Set(filtered.map((s) => s.area).filter(Boolean))).sort();
   }, [societiesList, selectedCity]);
 
@@ -184,7 +453,7 @@ export function HighlightsPage() {
     return { configuredSocieties: configured, otherSocieties: others };
   }, [availableSocieties, configuredSocietiesMap]);
 
-  // All societies system-wide that have uploaded or live highlights
+  // All societies system-wide that have uploaded or live highlights in active section
   const societiesWithHighlights = useMemo(() => {
     const configuredIds = Object.keys(configuredSocietiesMap);
     return configuredIds
@@ -216,162 +485,148 @@ export function HighlightsPage() {
 
   // Distinct areas for Quick-Access Bar filtered by quickFilterCity
   const quickFilterAvailableAreas = useMemo(() => {
-    const filtered = quickFilterCity === "all"
-      ? societiesList
-      : societiesList.filter((s) => (s.city || "").toLowerCase() === quickFilterCity.toLowerCase());
+    const filtered =
+      quickFilterCity === "all"
+        ? societiesList
+        : societiesList.filter((s) => (s.city || "").toLowerCase() === quickFilterCity.toLowerCase());
     return Array.from(new Set(filtered.map((s) => s.area).filter(Boolean))).sort();
   }, [societiesList, quickFilterCity]);
 
-  // Filter societies with highlights based on independent quick-access City and Area filters (defaults to "all")
+  // Filter societies with highlights based on independent quick-access City and Area filters
   const filteredSocietiesWithHighlights = useMemo(() => {
     return societiesWithHighlights.filter((s) => {
-      const matchCity = quickFilterCity === "all" || (s.city || "").toLowerCase() === quickFilterCity.toLowerCase();
-      const matchArea = quickFilterArea === "all" || (s.area || "").toLowerCase() === quickFilterArea.toLowerCase();
+      const matchCity =
+        quickFilterCity === "all" || (s.city || "").toLowerCase() === quickFilterCity.toLowerCase();
+      const matchArea =
+        quickFilterArea === "all" || (s.area || "").toLowerCase() === quickFilterArea.toLowerCase();
       return matchCity && matchArea;
     });
   }, [societiesWithHighlights, quickFilterCity, quickFilterArea]);
-
-  // Quick-access bar change handlers
-  const handleQuickCityChange = (city) => {
-    setQuickFilterCity(city);
-    setQuickFilterArea("all");
-    setIsHighlightsListOpen(true);
-  };
-
-  const handleQuickAreaChange = (area) => {
-    setQuickFilterArea(area);
-    setIsHighlightsListOpen(true);
-  };
-
-  const handleResetQuickFilter = () => {
-    setQuickFilterCity("all");
-    setQuickFilterArea("all");
-  };
 
   // Currently selected society object
   const activeSociety = useMemo(() => {
     return societiesList.find((s) => s.id === selectedSocietyId);
   }, [societiesList, selectedSocietyId]);
 
-  // Auto-Select Logic: Preload last viewed society or first configured society (e.g. ITPL)
-  useEffect(() => {
-    if (autoSelectedRef.current || !societiesList.length) return;
-
-    // Check localStorage first
-    const savedId = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (savedId && societiesList.some((s) => s.id === savedId)) {
-      handleSocietyChange(savedId);
-      autoSelectedRef.current = true;
-      return;
+  // Selection helper for a given section
+  const applySocietySelection = (section, societyId) => {
+    const target = societiesList.find((s) => s.id === societyId);
+    if (societyId) {
+      localStorage.setItem(SECTION_META[section].storageKey, societyId);
     }
+    setSocietySelectionBySection((prev) => ({
+      ...prev,
+      [section]: {
+        city: target?.city || prev[section].city,
+        area: target?.area || prev[section].area,
+        societyId,
+      },
+    }));
+  };
 
-    // Otherwise, auto-select the first configured society if available
-    const configuredIds = Object.keys(configuredSocietiesMap);
-    if (configuredIds.length > 0) {
-      const matchSoc = societiesList.find((s) => configuredIds.includes(s.id));
-      if (matchSoc) {
-        handleSocietyChange(matchSoc.id);
-        autoSelectedRef.current = true;
+  // Auto-Select Logic per section
+  useEffect(() => {
+    if (!societiesList.length) return;
+    [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN, HIGHLIGHT_SECTIONS.MARKETPLACE].forEach((section) => {
+      if (autoSelectedRef.current[section]) return;
+
+      const savedId = localStorage.getItem(SECTION_META[section].storageKey);
+      if (savedId && societiesList.some((s) => s.id === savedId)) {
+        applySocietySelection(section, savedId);
+        autoSelectedRef.current[section] = true;
+        return;
       }
-    }
-  }, [societiesList, configuredSocietiesMap]);
 
-  // Subscribe to selected society's highlights when chosen
-  useEffect(() => {
-    if (!selectedSocietyId) {
-      setSocietyHighlights(EMPTY_SLOTS);
-      return;
-    }
-
-    const unsub = subscribeToSocietyHighlights(selectedSocietyId, (list) => {
-      if (list && list.length) {
-        setSocietyHighlights((prev) => {
-          return list.map((remote) => {
-            const local = prev.find((p) => p.slotNumber === remote.slotNumber);
-            if (local?.isDirty) {
-              return {
-                ...remote,
-                ...local,
-              };
-            }
-            return {
-              ...remote,
-              isDirty: false,
-            };
-          });
-        });
-      } else {
-        setSocietyHighlights(EMPTY_SLOTS);
+      const configuredIds = Object.keys(configuredMapBySection[section] || {});
+      if (configuredIds.length > 0) {
+        const matchSoc = societiesList.find((s) => configuredIds.includes(s.id));
+        if (matchSoc) {
+          applySocietySelection(section, matchSoc.id);
+          autoSelectedRef.current[section] = true;
+        }
       }
     });
+  }, [societiesList, configuredMapBySection]);
+
+  // Subscribe to selected society's highlights when activeSection or its selectedSocietyId changes
+  useEffect(() => {
+    if (!selectedSocietyId) {
+      setSocietyBySection((prev) => ({
+        ...prev,
+        [activeSection]: createEmptySlots(),
+      }));
+      return;
+    }
+
+    const sectionAtSubscribe = activeSection;
+    const unsub = subscribeToSocietyHighlights(
+      selectedSocietyId,
+      (list) => {
+        if (list && list.length) {
+          setSocietyBySection((prev) => ({
+            ...prev,
+            [sectionAtSubscribe]: mergeRemoteWithDirtyLocal(list, prev[sectionAtSubscribe]),
+          }));
+        } else {
+          setSocietyBySection((prev) => ({
+            ...prev,
+            [sectionAtSubscribe]: createEmptySlots(),
+          }));
+        }
+      },
+      sectionAtSubscribe
+    );
 
     return () => unsub();
-  }, [selectedSocietyId]);
+  }, [activeSection, selectedSocietyId]);
+
+  // Quick-access bar change handlers
+  const handleQuickCityChange = (city) => {
+    setQuickFilterBySection((prev) => ({
+      ...prev,
+      [activeSection]: { city, area: "all" },
+    }));
+    setIsHighlightsListOpen(true);
+  };
+
+  const handleQuickAreaChange = (area) => {
+    setQuickFilterBySection((prev) => ({
+      ...prev,
+      [activeSection]: { ...prev[activeSection], area },
+    }));
+    setIsHighlightsListOpen(true);
+  };
+
+  const handleResetQuickFilter = () => {
+    setQuickFilterBySection((prev) => ({
+      ...prev,
+      [activeSection]: { city: "all", area: "all" },
+    }));
+  };
 
   // Cascading change handlers
   const handleCityChange = (city) => {
-    setSelectedCity(city);
-    setSelectedArea("all");
-    setSelectedSocietyId("");
+    setSocietySelectionBySection((prev) => ({
+      ...prev,
+      [activeSection]: { city, area: "all", societyId: "" },
+    }));
   };
 
   const handleAreaChange = (area) => {
-    setSelectedArea(area);
-    setSelectedSocietyId("");
+    setSocietySelectionBySection((prev) => ({
+      ...prev,
+      [activeSection]: { ...prev[activeSection], area, societyId: "" },
+    }));
   };
 
   const handleSocietyChange = (societyId) => {
-    setSelectedSocietyId(societyId);
-    if (societyId) {
-      localStorage.setItem(LOCAL_STORAGE_KEY, societyId);
-    }
-    const target = societiesList.find((s) => s.id === societyId);
-    if (target) {
-      if (target.city) setSelectedCity(target.city);
-      if (target.area) setSelectedArea(target.area);
-    }
-  };
-
-  // Compresses banner to high-quality persistent data URL (WebP max 1080x540 ~40-60KB)
-  const compressBanner = (file) => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = reject;
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onerror = reject;
-        img.onload = () => {
-          const maxW = 1080;
-          const maxH = 540;
-          let w = img.width;
-          let h = img.height;
-          if (w > maxW || h > maxH) {
-            const ratio = Math.min(maxW / w, maxH / h);
-            w = Math.round(w * ratio);
-            h = Math.round(h * ratio);
-          }
-          const canvas = document.createElement("canvas");
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          try {
-            resolve(canvas.toDataURL("image/webp", 0.85));
-          } catch {
-            resolve(canvas.toDataURL("image/jpeg", 0.85));
-          }
-        };
-        img.src = e.target.result;
-      };
-      reader.readAsDataURL(file);
-    });
+    applySocietySelection(activeSection, societyId);
   };
 
   // --- GLOBAL HIGHLIGHT HANDLERS ---
   const handleToggleGlobalActive = async (slotNumber) => {
-    const target = highlights.find((h) => h.slotNumber === slotNumber);
+    const section = activeSection;
+    const target = globalBySection[section].find((h) => h.slotNumber === slotNumber);
     if (!target) return;
 
     if (target.isDirty || (target.imageUrl && target.imageUrl.startsWith("data:"))) {
@@ -382,13 +637,14 @@ export function HighlightsPage() {
     const next = !target.isActive;
     const updated = { ...target, isActive: next };
 
-    setHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? updated : h))
-    );
+    setGlobalBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updated : h)),
+    }));
 
     if (isFirebaseConfigured) {
       try {
-        await saveHighlightSlot(slotNumber, updated);
+        await saveHighlightSlot(slotNumber, updated, section);
         toast.success(`Global Banner #${slotNumber} is now ${next ? "active" : "inactive"}.`);
       } catch (err) {
         console.error("Highlight toggle error:", err);
@@ -398,69 +654,82 @@ export function HighlightsPage() {
   };
 
   const handleSaveGlobalSlot = async (slotNumber) => {
-    const target = highlights.find((h) => h.slotNumber === slotNumber);
+    const section = activeSection;
+    const target = globalBySection[section].find((h) => h.slotNumber === slotNumber);
     if (!target) return;
 
-    setSavingSlot(slotNumber);
+    const saveKey = `${section}:${slotNumber}`;
+    setSavingGlobalKey(saveKey);
+
     if (isFirebaseConfigured) {
       try {
         let finalImageUrl = target.imageUrl || "";
-        // If image is a newly selected data or blob URL, compress to WebP and upload to Firebase Storage
         if (finalImageUrl.startsWith("data:") || finalImageUrl.startsWith("blob:")) {
+          const toastId = `global-banner-${section}-${slotNumber}`;
           try {
-            toast.loading("Uploading banner...", { id: `global-banner-${slotNumber}` });
+            toast.loading("Uploading banner...", { id: toastId });
             finalImageUrl = await uploadHighlightBanner(finalImageUrl, {
               scope: "global",
               slotNumber,
+              section,
             });
-            toast.success("Banner uploaded successfully!", { id: `global-banner-${slotNumber}` });
+            toast.success("Banner uploaded successfully!", { id: toastId });
           } catch (uploadErr) {
             console.error("Storage banner upload error:", uploadErr);
-            toast.dismiss(`global-banner-${slotNumber}`);
-            toast.error("Failed to upload banner to Cloud Storage: " + (uploadErr.message || "Please check storage permissions."));
-            setSavingSlot(null);
+            toast.dismiss(toastId);
+            toast.error(
+              "Failed to upload banner to Cloud Storage: " +
+                (uploadErr.message || "Please check storage permissions.")
+            );
+            setSavingGlobalKey(null);
             return;
           }
         }
 
-        // Strict Invariant: Never allow base64 strings to be stored into Firestore
         if (finalImageUrl && finalImageUrl.startsWith("data:")) {
           toast.error("Image must be uploaded to Cloud Storage. Base64 is not permitted in the database.");
-          setSavingSlot(null);
+          setSavingGlobalKey(null);
           return;
         }
 
-        const slotPayload = {
-          ...target,
-          imageUrl: finalImageUrl,
-        };
+        const slotPayload = { ...target, imageUrl: finalImageUrl };
+        await saveHighlightSlot(slotNumber, slotPayload, section);
 
-        await saveHighlightSlot(slotNumber, slotPayload);
-        setHighlights((prev) =>
-          prev.map((h) => (h.slotNumber === slotNumber ? { ...slotPayload, isDirty: false } : h))
-        );
+        setGlobalBySection((prev) => ({
+          ...prev,
+          [section]: prev[section].map((h) =>
+            h.slotNumber === slotNumber ? { ...slotPayload, isDirty: false } : h
+          ),
+        }));
         toast.success(`Global Banner #${slotNumber} saved successfully.`);
       } catch (err) {
         console.error("Save global banner error:", err);
         toast.error("Failed to save banner changes: " + (err.message || "Please try again."));
       } finally {
-        setSavingSlot(null);
+        setSavingGlobalKey(null);
       }
     } else {
       setTimeout(() => {
-        setHighlights((prev) =>
-          prev.map((h) => (h.slotNumber === slotNumber ? { ...h, isDirty: false } : h))
-        );
-        setSavingSlot(null);
+        setGlobalBySection((prev) => ({
+          ...prev,
+          [section]: prev[section].map((h) =>
+            h.slotNumber === slotNumber ? { ...h, isDirty: false } : h
+          ),
+        }));
+        setSavingGlobalKey(null);
         toast.success(`Global Banner #${slotNumber} saved successfully.`);
       }, 300);
     }
   };
 
   const handleUpdateGlobalText = (slotNumber, field, value) => {
-    setHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? { ...h, [field]: value, isDirty: true } : h))
-    );
+    const section = activeSection;
+    setGlobalBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) =>
+        h.slotNumber === slotNumber ? { ...h, [field]: value, isDirty: true } : h
+      ),
+    }));
   };
 
   const handleGlobalImageFileSelect = async (slotNumber, e) => {
@@ -477,22 +746,23 @@ export function HighlightsPage() {
       return;
     }
 
+    const section = activeSection;
     try {
-      const dataUrl = await compressBanner(file);
-      const target = highlights.find((h) => h.slotNumber === slotNumber) || { slotNumber };
+      const dataUrl = await compressBannerToDataUrl(file);
+      const target = globalBySection[section].find((h) => h.slotNumber === slotNumber) || { slotNumber };
       const updatedSlot = {
         ...target,
         slotNumber,
         imageUrl: dataUrl,
-        isActive: true, // Automatically set switch to Active so user sees it will be active on save
+        isActive: true,
         isDirty: true,
         updatedAt: new Date().toISOString(),
       };
 
-      // Only update local state — DO NOT save to DB until "Save Changes" is clicked!
-      setHighlights((prev) =>
-        prev.map((h) => (h.slotNumber === slotNumber ? updatedSlot : h))
-      );
+      setGlobalBySection((prev) => ({
+        ...prev,
+        [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updatedSlot : h)),
+      }));
 
       toast.success(`Banner #${slotNumber} attached! Click Save to apply.`);
     } catch (err) {
@@ -504,18 +774,22 @@ export function HighlightsPage() {
   };
 
   const handleRemoveGlobalImage = (slotNumber) => {
-    const target = highlights.find((h) => h.slotNumber === slotNumber) || { slotNumber };
+    const section = activeSection;
+    const target = globalBySection[section].find((h) => h.slotNumber === slotNumber) || { slotNumber };
     const updated = { ...target, imageUrl: "", isDirty: true };
-    setHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? updated : h))
-    );
+    setGlobalBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updated : h)),
+    }));
     toast.info(`Banner #${slotNumber} removed. Click Save to apply.`);
   };
 
   // --- SOCIETY SPECIFIC HIGHLIGHT HANDLERS ---
   const handleToggleSocietyActive = async (slotNumber) => {
     if (!selectedSocietyId) return;
-    const target = societyHighlights.find((h) => h.slotNumber === slotNumber);
+    const section = activeSection;
+    const societyId = selectedSocietyId;
+    const target = societyBySection[section].find((h) => h.slotNumber === slotNumber);
     if (!target) return;
 
     if (target.isDirty || (target.imageUrl && target.imageUrl.startsWith("data:"))) {
@@ -526,14 +800,17 @@ export function HighlightsPage() {
     const next = !target.isActive;
     const updated = { ...target, isActive: next };
 
-    setSocietyHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? updated : h))
-    );
+    setSocietyBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updated : h)),
+    }));
 
     if (isFirebaseConfigured) {
       try {
-        await saveSocietyHighlightSlot(selectedSocietyId, slotNumber, updated);
-        toast.success(`Banner #${slotNumber} for ${activeSociety?.name || 'Society'} is now ${next ? "active" : "inactive"}.`);
+        await saveSocietyHighlightSlot(societyId, slotNumber, updated, section);
+        toast.success(
+          `Banner #${slotNumber} for ${activeSociety?.name || "Society"} is now ${next ? "active" : "inactive"}.`
+        );
       } catch (err) {
         console.error("Society highlight toggle error:", err);
         toast.error("Failed to update banner status. Please try again.");
@@ -547,71 +824,84 @@ export function HighlightsPage() {
       return;
     }
 
-    const target = societyHighlights.find((h) => h.slotNumber === slotNumber);
+    const section = activeSection;
+    const societyId = selectedSocietyId;
+    const target = societyBySection[section].find((h) => h.slotNumber === slotNumber);
     if (!target) return;
 
-    setSavingSocietySlot(slotNumber);
+    const saveKey = `${section}:${slotNumber}`;
+    setSavingSocietyKey(saveKey);
+
     if (isFirebaseConfigured) {
       try {
         let finalImageUrl = target.imageUrl || "";
-        // If image is a newly selected data or blob URL, compress to WebP and upload to Firebase Storage
         if (finalImageUrl.startsWith("data:") || finalImageUrl.startsWith("blob:")) {
+          const toastId = `soc-banner-${section}-${slotNumber}`;
           try {
-            toast.loading("Uploading banner...", { id: `soc-banner-${slotNumber}` });
+            toast.loading("Uploading banner...", { id: toastId });
             finalImageUrl = await uploadHighlightBanner(finalImageUrl, {
               scope: "society",
-              societyId: selectedSocietyId,
+              societyId,
               slotNumber,
+              section,
             });
-            toast.success("Banner uploaded successfully!", { id: `soc-banner-${slotNumber}` });
+            toast.success("Banner uploaded successfully!", { id: toastId });
           } catch (uploadErr) {
             console.error("Storage banner upload error:", uploadErr);
-            toast.dismiss(`soc-banner-${slotNumber}`);
-            toast.error("Failed to upload banner to Cloud Storage: " + (uploadErr.message || "Please check storage permissions."));
-            setSavingSocietySlot(null);
+            toast.dismiss(toastId);
+            toast.error(
+              "Failed to upload banner to Cloud Storage: " +
+                (uploadErr.message || "Please check storage permissions.")
+            );
+            setSavingSocietyKey(null);
             return;
           }
         }
 
-        // Strict Invariant: Never allow base64 strings to be stored into Firestore
         if (finalImageUrl && finalImageUrl.startsWith("data:")) {
           toast.error("Image must be uploaded to Cloud Storage. Base64 is not permitted in the database.");
-          setSavingSocietySlot(null);
+          setSavingSocietyKey(null);
           return;
         }
 
-        const slotPayload = {
-          ...target,
-          imageUrl: finalImageUrl,
-          societyId: selectedSocietyId,
-        };
+        const slotPayload = { ...target, imageUrl: finalImageUrl, societyId };
+        await saveSocietyHighlightSlot(societyId, slotNumber, slotPayload, section);
 
-        await saveSocietyHighlightSlot(selectedSocietyId, slotNumber, slotPayload);
-        setSocietyHighlights((prev) =>
-          prev.map((h) => (h.slotNumber === slotNumber ? { ...slotPayload, isDirty: false } : h))
-        );
-        toast.success(`Banner #${slotNumber} for ${activeSociety?.name || 'Society'} saved successfully.`);
+        setSocietyBySection((prev) => ({
+          ...prev,
+          [section]: prev[section].map((h) =>
+            h.slotNumber === slotNumber ? { ...slotPayload, isDirty: false } : h
+          ),
+        }));
+        toast.success(`Banner #${slotNumber} for ${activeSociety?.name || "Society"} saved successfully.`);
       } catch (err) {
         console.error("Save society banner error:", err);
         toast.error("Failed to save banner changes: " + (err.message || "Please try again."));
       } finally {
-        setSavingSocietySlot(null);
+        setSavingSocietyKey(null);
       }
     } else {
       setTimeout(() => {
-        setSocietyHighlights((prev) =>
-          prev.map((h) => (h.slotNumber === slotNumber ? { ...h, isDirty: false } : h))
-        );
-        setSavingSocietySlot(null);
-        toast.success(`Banner #${slotNumber} for ${activeSociety?.name || 'Society'} saved successfully.`);
+        setSocietyBySection((prev) => ({
+          ...prev,
+          [section]: prev[section].map((h) =>
+            h.slotNumber === slotNumber ? { ...h, isDirty: false } : h
+          ),
+        }));
+        setSavingSocietyKey(null);
+        toast.success(`Banner #${slotNumber} for ${activeSociety?.name || "Society"} saved successfully.`);
       }, 300);
     }
   };
 
   const handleUpdateSocietyText = (slotNumber, field, value) => {
-    setSocietyHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? { ...h, [field]: value, isDirty: true } : h))
-    );
+    const section = activeSection;
+    setSocietyBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) =>
+        h.slotNumber === slotNumber ? { ...h, [field]: value, isDirty: true } : h
+      ),
+    }));
   };
 
   const handleSocietyImageFileSelect = async (slotNumber, e) => {
@@ -632,23 +922,24 @@ export function HighlightsPage() {
       return;
     }
 
+    const section = activeSection;
     try {
-      const dataUrl = await compressBanner(file);
-      const target = societyHighlights.find((h) => h.slotNumber === slotNumber) || { slotNumber };
+      const dataUrl = await compressBannerToDataUrl(file);
+      const target = societyBySection[section].find((h) => h.slotNumber === slotNumber) || { slotNumber };
       const updatedSlot = {
         ...target,
         slotNumber,
         societyId: selectedSocietyId,
         imageUrl: dataUrl,
-        isActive: true, // Automatically set switch to Active so user sees it will be active on save
+        isActive: true,
         isDirty: true,
         updatedAt: new Date().toISOString(),
       };
 
-      // Only update local state — DO NOT save to DB until "Save Changes" is clicked!
-      setSocietyHighlights((prev) =>
-        prev.map((h) => (h.slotNumber === slotNumber ? updatedSlot : h))
-      );
+      setSocietyBySection((prev) => ({
+        ...prev,
+        [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updatedSlot : h)),
+      }));
 
       toast.success(`Banner #${slotNumber} attached! Click Save to apply.`);
     } catch (err) {
@@ -661,18 +952,21 @@ export function HighlightsPage() {
 
   const handleRemoveSocietyImage = (slotNumber) => {
     if (!selectedSocietyId) return;
-    const target = societyHighlights.find((h) => h.slotNumber === slotNumber) || { slotNumber };
+    const section = activeSection;
+    const target = societyBySection[section].find((h) => h.slotNumber === slotNumber) || { slotNumber };
     const updated = { ...target, imageUrl: "", isDirty: true };
-    setSocietyHighlights((prev) =>
-      prev.map((h) => (h.slotNumber === slotNumber ? updated : h))
-    );
+    setSocietyBySection((prev) => ({
+      ...prev,
+      [section]: prev[section].map((h) => (h.slotNumber === slotNumber ? updated : h)),
+    }));
     toast.info(`Banner #${slotNumber} removed. Click Save to apply.`);
   };
 
-  // Active highlights list for mobile preview based on selected scope
-  const activePreviewList = activeScopeTab === "society" && selectedSocietyId
-    ? societyHighlights
-    : highlights;
+  // Active highlights list for mobile preview based on selected section and scope
+  const activePreviewList =
+    activeScopeTab === "society" && selectedSocietyId ? societyHighlights : highlights;
+
+  const isMarketplace = activeSection === HIGHLIGHT_SECTIONS.MARKETPLACE;
 
   return (
     <Shell
@@ -680,18 +974,57 @@ export function HighlightsPage() {
       subtitle="Manage promotional banners displayed on the Customer Mobile App home carousel (Global & Society-targeted)."
       headerAction={
         <Button
-          onClick={() => setPreviewCarouselOpen(true)}
+          onClick={() => {
+            setActiveSlideIndex(0);
+            setPreviewCarouselOpen(true);
+          }}
           variant="outline"
-          className="gap-2 rounded-xl"
+          className="gap-2 rounded-xl cursor-pointer"
         >
           <Smartphone className="size-4 text-primary" />
           <span>Preview Mobile Slider</span>
         </Button>
       }
     >
-      {/* Top Scope Tabs: Global | Society Specific */}
-      <div className="flex items-center justify-between border-b border-border pb-4">
-        <div className="flex items-center gap-2 bg-muted/60 p-1 rounded-2xl border border-border/60">
+      {/* Top Bar: App Panel Switcher (Mother's Kitchen | Marketplace) + Scope Tabs (Global | Society Specific) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+        {/* Section Switcher: Mother's Kitchen vs Marketplace */}
+        <div className="flex items-center gap-2 bg-muted/60 p-1 rounded-2xl border border-border/60 w-fit">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSection(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
+              setShowAllConfiguredSocieties(false);
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              activeSection === HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+          >
+            <UtensilsCrossed className="size-4" />
+            <span>Mother&apos;s Kitchen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSection(HIGHLIGHT_SECTIONS.MARKETPLACE);
+              setShowAllConfiguredSocieties(false);
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              activeSection === HIGHLIGHT_SECTIONS.MARKETPLACE
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+          >
+            <ShoppingBag className="size-4" />
+            <span>Marketplace</span>
+          </button>
+        </div>
+
+        {/* Scope Tabs: Global | Society Specific */}
+        <div className="flex items-center gap-2 bg-muted/60 p-1 rounded-2xl border border-border/60 w-fit">
           <button
             type="button"
             onClick={() => setActiveScopeTab("global")}
@@ -723,7 +1056,7 @@ export function HighlightsPage() {
       {/* ======================= TAB 1: GLOBAL HIGHLIGHTS ======================= */}
       {activeScopeTab === "global" && (
         <div className="space-y-6">
-          {/* Information Banner (BRD p. 21) */}
+          {/* Information Banner */}
           <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="size-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -731,11 +1064,9 @@ export function HighlightsPage() {
               </div>
               <div>
                 <h4 className="text-xs sm:text-sm font-bold text-foreground">
-                  Global Customer Home Slider Configuration
+                  {sectionMeta.globalHeading}
                 </h4>
-                <p className="text-[11px] text-muted-foreground">
-                  These 4 banners cycle globally for all customers across all societies. Recommended ratio: 2:1 (1080 x 540 px).
-                </p>
+                <p className="text-[11px] text-muted-foreground">{sectionMeta.globalDescription}</p>
               </div>
             </div>
             <Badge variant="outline" className="text-[11px] font-semibold shrink-0">
@@ -746,148 +1077,29 @@ export function HighlightsPage() {
           {/* 4 Image Slots Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {highlights.map((slot) => (
-              <Card key={slot.slotNumber} className="border-border overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-shadow">
-                <CardHeader className="p-4 pb-3 border-b border-border/70 bg-card">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Badge className="bg-primary text-primary-foreground font-bold text-xs py-0.5 px-2 shrink-0 whitespace-nowrap">
-                        Slot #{slot.slotNumber}
-                      </Badge>
-                      <CardTitle className="text-sm font-bold truncate text-foreground min-w-0" title={slot.title || `Global Banner ${slot.slotNumber}`}>
-                        {slot.title || `Global Banner ${slot.slotNumber}`}
-                      </CardTitle>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-semibold text-muted-foreground select-none">Active</span>
-                      <Switch
-                        checked={slot.isActive}
-                        onCheckedChange={() => handleToggleGlobalActive(slot.slotNumber)}
-                      />
-                    </div>
-                  </div>
-                </CardHeader>
-
-                <CardContent className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col justify-between">
-                  {/* Image Preview Box — 2:1 Aspect Ratio (1080 x 540) */}
-                  <div className="relative aspect-[2/1] w-full rounded-xl overflow-hidden border border-border bg-muted/60 flex items-center justify-center group shrink-0 shadow-inner">
-                    {slot.imageUrl ? (
-                      <>
-                        <img
-                          src={slot.imageUrl}
-                          alt={slot.title}
-                          className="size-full object-cover transition-transform duration-300 group-hover:scale-102"
-                        />
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 p-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() =>
-                              setInspectingBanner({
-                                url: slot.imageUrl,
-                                title: slot.title || `Global Banner #${slot.slotNumber}`,
-                                subtitle: slot.subtitle || "",
-                                slotNumber: slot.slotNumber,
-                                scope: "Global",
-                              })
-                            }
-                            className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
-                          >
-                            <Eye className="size-3.5 text-primary" />
-                            <span>Preview</span>
-                          </Button>
-
-                          <label className="cursor-pointer">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => handleGlobalImageFileSelect(slot.slotNumber, e)}
-                            />
-                            <Button type="button" size="sm" variant="outline" className="h-8 text-xs px-2.5 gap-1 pointer-events-none bg-card/90 shadow-sm">
-                              <Upload className="size-3.5" />
-                              <span>Replace</span>
-                            </Button>
-                          </label>
-
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => handleRemoveGlobalImage(slot.slotNumber)}
-                            className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
-                          >
-                            <Trash2 className="size-3.5" />
-                            <span>Clear</span>
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <label className="flex flex-col items-center justify-center size-full cursor-pointer hover:bg-muted/80 transition-colors p-4 text-center">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleGlobalImageFileSelect(slot.slotNumber, e)}
-                        />
-                        <div className="size-11 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-2 shadow-2xs">
-                          <Upload className="size-5" />
-                        </div>
-                        <span className="text-sm font-bold text-foreground">Upload Promotional Banner</span>
-                        <span className="text-xs text-muted-foreground mt-1">Recommended: 1080 x 540 px (PNG, JPG, WebP)</span>
-                      </label>
-                    )}
-                  </div>
-
-                  {/* Text Fields */}
-                  <div className="space-y-3">
-                    <div className="space-y-1">
-                      <Label htmlFor={`global-title-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">Banner Title</Label>
-                      <Input
-                        id={`global-title-${slot.slotNumber}`}
-                        placeholder="e.g. Fresh Homemade Breakfast"
-                        value={slot.title}
-                        onChange={(e) => handleUpdateGlobalText(slot.slotNumber, "title", e.target.value)}
-                        className="h-9 text-xs sm:text-sm"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor={`global-sub-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">Subtitle / Promotional Caption</Label>
-                      <Input
-                        id={`global-sub-${slot.slotNumber}`}
-                        placeholder="e.g. Crafted with mother's touch & daily fresh ingredients"
-                        value={slot.subtitle}
-                        onChange={(e) => handleUpdateGlobalText(slot.slotNumber, "subtitle", e.target.value)}
-                        className="h-9 text-xs sm:text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Save Slot Button */}
-                  <div className="pt-2">
-                    <Button
-                      size="default"
-                      variant={slot.isDirty ? "default" : "outline"}
-                      disabled={!slot.isDirty || savingSlot === slot.slotNumber}
-                      onClick={() => handleSaveGlobalSlot(slot.slotNumber)}
-                      className={`h-9 text-xs font-bold px-3 gap-2 rounded-xl w-full justify-center transition-all shadow-2xs ${
-                        slot.isDirty
-                          ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm cursor-pointer"
-                          : "opacity-40 cursor-not-allowed bg-muted/20 text-muted-foreground border-border/50 pointer-events-auto"
-                      }`}
-                    >
-                      <Save className="size-3.5" />
-                      <span>
-                        {savingSlot === slot.slotNumber
-                          ? "Saving Slot..."
-                          : slot.isDirty
-                          ? "Save Banner Changes *"
-                          : "Save Banner Changes"}
-                      </span>
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+              <HighlightSlotCard
+                key={`${activeSection}-global-${slot.slotNumber}`}
+                slot={slot}
+                idPrefix={`${activeSection}-global`}
+                defaultTitle={`${sectionMeta.emptyCardLabel} ${slot.slotNumber}`}
+                uploadLabel="Upload Promotional Banner"
+                titlePlaceholder={
+                  isMarketplace ? "e.g. Fresh Homemade Pickles & Snacks" : "e.g. Fresh Homemade Breakfast"
+                }
+                subtitlePlaceholder={
+                  isMarketplace
+                    ? "e.g. Handcrafted artisanal treats from trusted local sellers"
+                    : "e.g. Crafted with mother's touch & daily fresh ingredients"
+                }
+                previewScope={isMarketplace ? "Marketplace Global" : "Global"}
+                isSaving={savingGlobalKey === `${activeSection}:${slot.slotNumber}`}
+                onToggleActive={handleToggleGlobalActive}
+                onSelectImage={handleGlobalImageFileSelect}
+                onRemoveImage={handleRemoveGlobalImage}
+                onUpdateText={handleUpdateGlobalText}
+                onSave={handleSaveGlobalSlot}
+                onInspect={setInspectingBanner}
+              />
             ))}
           </div>
         </div>
@@ -911,15 +1123,23 @@ export function HighlightsPage() {
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <CardTitle className="text-sm font-bold truncate">Societies with Highlights</CardTitle>
+                      <CardTitle className="text-sm font-bold truncate">
+                        {isMarketplace ? "Societies with Marketplace Highlights" : "Societies with Highlights"}
+                      </CardTitle>
                       {societiesWithHighlights.length > 0 && (
-                        <Badge variant="outline" className="text-[11px] px-2 py-0 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 font-semibold">
+                        <Badge
+                          variant="outline"
+                          className="text-[11px] px-2 py-0 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 font-semibold"
+                        >
                           {filteredSocietiesWithHighlights.filter((s) => s.hasLive).length} Live
                         </Badge>
                       )}
                       <span className="text-[11px] text-muted-foreground font-medium">
                         ({filteredSocietiesWithHighlights.length}
-                        {filteredSocietiesWithHighlights.length !== societiesWithHighlights.length ? ` of ${societiesWithHighlights.length}` : ""} total)
+                        {filteredSocietiesWithHighlights.length !== societiesWithHighlights.length
+                          ? ` of ${societiesWithHighlights.length}`
+                          : ""}{" "}
+                        total)
                       </span>
                     </div>
                     <CardDescription className="text-xs truncate hidden sm:block">
@@ -928,12 +1148,11 @@ export function HighlightsPage() {
                   </div>
                 </div>
 
-                {/* City & Area Filters and Actions */}
+                {/* City & Area Filters */}
                 <div
                   className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {/* City Select */}
                   <div className="w-32 sm:w-36">
                     <Select value={quickFilterCity} onValueChange={handleQuickCityChange}>
                       <SelectTrigger className="h-8 text-xs bg-background/80 border-border">
@@ -950,7 +1169,6 @@ export function HighlightsPage() {
                     </Select>
                   </div>
 
-                  {/* Area Select */}
                   <div className="w-32 sm:w-36">
                     <Select value={quickFilterArea} onValueChange={handleQuickAreaChange}>
                       <SelectTrigger className="h-8 text-xs bg-background/80 border-border">
@@ -967,7 +1185,6 @@ export function HighlightsPage() {
                     </Select>
                   </div>
 
-                  {/* Reset Filter Button */}
                   {(quickFilterCity !== "all" || quickFilterArea !== "all") && (
                     <Button
                       type="button"
@@ -1006,31 +1223,43 @@ export function HighlightsPage() {
                                   : "bg-background/80 hover:bg-muted/80 border-border hover:border-primary/50 text-foreground"
                               }`}
                             >
-                              <Building2 className={`size-4 shrink-0 ${isSelected ? "text-primary-foreground" : "text-muted-foreground group-hover:text-primary"}`} />
+                              <Building2
+                                className={`size-4 shrink-0 ${
+                                  isSelected ? "text-primary-foreground" : "text-muted-foreground group-hover:text-primary"
+                                }`}
+                              />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
                                   <span className="text-xs font-bold truncate max-w-[150px] sm:max-w-[200px]">
                                     {soc.name}
                                   </span>
                                   {soc.hasLive ? (
-                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                      isSelected
-                                        ? "bg-white/20 text-white"
-                                        : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                    }`}>
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                        isSelected
+                                          ? "bg-white/20 text-white"
+                                          : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                      }`}
+                                    >
                                       ● {soc.liveCount} Live
                                     </span>
                                   ) : (
-                                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
-                                      isSelected
-                                        ? "bg-white/20 text-white"
-                                        : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                                    }`}>
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        isSelected
+                                          ? "bg-white/20 text-white"
+                                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                      }`}
+                                    >
                                       Paused
                                     </span>
                                   )}
                                 </div>
-                                <span className={`text-[10px] block truncate ${isSelected ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
+                                <span
+                                  className={`text-[10px] block truncate ${
+                                    isSelected ? "text-primary-foreground/80" : "text-muted-foreground"
+                                  }`}
+                                >
                                   {soc.area ? `${soc.area}, ${soc.city || ""}` : soc.city || "Society"}
                                 </span>
                               </div>
@@ -1039,7 +1268,6 @@ export function HighlightsPage() {
                         })}
                       </div>
 
-                      {/* Show More / Show Less Toggle Button */}
                       {filteredSocietiesWithHighlights.length > 8 && (
                         <div className="pt-1">
                           <Button
@@ -1068,7 +1296,10 @@ export function HighlightsPage() {
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 rounded-xl bg-muted/30 border border-dashed border-border/80 text-xs text-muted-foreground">
                       <div className="flex items-center gap-2">
                         <Info className="size-4 shrink-0 text-muted-foreground" />
-                        <span>No societies with highlights found for {quickFilterArea !== "all" ? quickFilterArea : quickFilterCity}.</span>
+                        <span>
+                          No societies with highlights found for{" "}
+                          {quickFilterArea !== "all" ? quickFilterArea : quickFilterCity}.
+                        </span>
                       </div>
                       <Button
                         type="button"
@@ -1084,7 +1315,10 @@ export function HighlightsPage() {
                 ) : (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
                     <Info className="size-4 shrink-0 text-muted-foreground" />
-                    <span>No societies have uploaded highlights yet. Use the dropdown filters below to pick a society and upload banners.</span>
+                    <span>
+                      No societies have uploaded {isMarketplace ? "Marketplace " : ""}highlights yet. Use the dropdown
+                      filters below to pick a society and upload banners.
+                    </span>
                   </div>
                 )}
               </CardContent>
@@ -1101,7 +1335,8 @@ export function HighlightsPage() {
                 <div>
                   <CardTitle className="text-sm font-bold">Select Society to Manage Highlights</CardTitle>
                   <CardDescription className="text-xs">
-                    Choose a society from the dropdown below to view, edit, or configure its 4 promotional highlight banners.
+                    Choose a society from the dropdown below to view, edit, or configure its 4 promotional highlight
+                    banners.
                   </CardDescription>
                 </div>
               </div>
@@ -1109,7 +1344,6 @@ export function HighlightsPage() {
 
             <CardContent className="p-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {/* 1. City Dropdown */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-muted-foreground">1. City</Label>
                   <Select value={selectedCity} onValueChange={handleCityChange}>
@@ -1127,7 +1361,6 @@ export function HighlightsPage() {
                   </Select>
                 </div>
 
-                {/* 2. Area Dropdown */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold text-muted-foreground">2. Area</Label>
                   <Select value={selectedArea} onValueChange={handleAreaChange}>
@@ -1145,7 +1378,6 @@ export function HighlightsPage() {
                   </Select>
                 </div>
 
-                {/* 3. Target Society Dropdown */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-bold text-primary">3. Target Society *</Label>
                   <Select
@@ -1161,8 +1393,7 @@ export function HighlightsPage() {
                       <SelectItem value="none" disabled>
                         -- Choose Society ({availableSocieties.length} available) --
                       </SelectItem>
-                      
-                      {/* Group 1: Societies that currently have configured highlights */}
+
                       {configuredSocieties.length > 0 && (
                         <SelectGroup>
                           <SelectLabel>Configured Society Highlights</SelectLabel>
@@ -1178,11 +1409,8 @@ export function HighlightsPage() {
                         </SelectGroup>
                       )}
 
-                      {/* Group 2: All Other Societies */}
                       <SelectGroup>
-                        {configuredSocieties.length > 0 && (
-                          <SelectLabel>All Other Societies</SelectLabel>
-                        )}
+                        {configuredSocieties.length > 0 && <SelectLabel>All Other Societies</SelectLabel>}
                         {otherSocieties.map((s) => (
                           <SelectItem key={s.id} value={s.id}>
                             {s.name} ({s.area || s.city})
@@ -1208,7 +1436,8 @@ export function HighlightsPage() {
                     Select a Society to Manage Highlights
                   </h3>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Choose any society from the dropdown above to view, edit, or configure its 4 promotional highlight banners.
+                    Choose any society from the dropdown above to view, edit, or configure its 4 promotional highlight
+                    banners.
                   </p>
                 </div>
               </CardContent>
@@ -1224,14 +1453,14 @@ export function HighlightsPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h4 className="text-xs sm:text-sm font-bold text-foreground">
-                        Managing Highlights for: {activeSociety?.name}
+                        {sectionMeta.societyPrefix} {activeSociety?.name}
                       </h4>
                       <Badge className="bg-primary text-primary-foreground text-[10px] font-bold">
                         Society Active
                       </Badge>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Located in {activeSociety?.area}, {activeSociety?.city}. Residents of this society will see these 4 banners in their home carousel.
+                      Located in {activeSociety?.area}, {activeSociety?.city}. {sectionMeta.societyDescriptionSuffix}
                     </p>
                   </div>
                 </div>
@@ -1241,151 +1470,34 @@ export function HighlightsPage() {
                 </Badge>
               </div>
 
-              {/* 4 Society Image Slots Grid with full managing options */}
+              {/* 4 Society Image Slots Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {societyHighlights.map((slot) => (
-                  <Card key={slot.slotNumber} className="border-border overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-md transition-shadow">
-                    <CardHeader className="p-4 pb-3 border-b border-border/70 bg-card">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Badge className="bg-primary text-primary-foreground font-bold text-xs py-0.5 px-2 shrink-0 whitespace-nowrap">
-                            Slot #{slot.slotNumber}
-                          </Badge>
-                          <CardTitle className="text-sm font-bold truncate text-foreground min-w-0" title={slot.title || `Society Banner ${slot.slotNumber}`}>
-                            {slot.title || `Society Banner ${slot.slotNumber}`}
-                          </CardTitle>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-semibold text-muted-foreground select-none">Active</span>
-                          <Switch
-                            checked={slot.isActive}
-                            onCheckedChange={() => handleToggleSocietyActive(slot.slotNumber)}
-                          />
-                        </div>
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col justify-between">
-                      {/* Image Preview Box — 2:1 Aspect Ratio (1080 x 540) */}
-                      <div className="relative aspect-[2/1] w-full rounded-xl overflow-hidden border border-border bg-muted/60 flex items-center justify-center group shrink-0 shadow-inner">
-                        {slot.imageUrl ? (
-                          <>
-                            <img
-                              src={slot.imageUrl}
-                              alt={slot.title}
-                              className="size-full object-cover transition-transform duration-300 group-hover:scale-102"
-                            />
-                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 p-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                onClick={() =>
-                                  setInspectingBanner({
-                                    url: slot.imageUrl,
-                                    title: slot.title || `Society Banner #${slot.slotNumber}`,
-                                    subtitle: slot.subtitle || "",
-                                    slotNumber: slot.slotNumber,
-                                    scope: activeSociety?.name || "Society",
-                                  })
-                                }
-                                className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
-                              >
-                                <Eye className="size-3.5 text-primary" />
-                                <span>Preview</span>
-                              </Button>
-
-                              <label className="cursor-pointer">
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => handleSocietyImageFileSelect(slot.slotNumber, e)}
-                                />
-                                <Button type="button" size="sm" variant="outline" className="h-8 text-xs px-2.5 gap-1 pointer-events-none bg-card/90 shadow-sm">
-                                  <Upload className="size-3.5" />
-                                  <span>Replace</span>
-                                </Button>
-                              </label>
-
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="destructive"
-                                onClick={() => handleRemoveSocietyImage(slot.slotNumber)}
-                                className="h-8 text-xs px-2.5 gap-1 shadow-sm cursor-pointer"
-                              >
-                                <Trash2 className="size-3.5" />
-                                <span>Clear</span>
-                              </Button>
-                            </div>
-                          </>
-                        ) : (
-                          <label className="flex flex-col items-center justify-center size-full cursor-pointer hover:bg-muted/80 transition-colors p-4 text-center">
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => handleSocietyImageFileSelect(slot.slotNumber, e)}
-                            />
-                            <div className="size-11 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-2 shadow-2xs">
-                              <Upload className="size-5" />
-                            </div>
-                            <span className="text-sm font-bold text-foreground">Upload Society Banner</span>
-                            <span className="text-xs text-muted-foreground mt-1">Recommended: 1080 x 540 px (PNG, JPG, WebP)</span>
-                          </label>
-                        )}
-                      </div>
-
-                      {/* Text Fields */}
-                      <div className="space-y-3">
-                        <div className="space-y-1">
-                          <Label htmlFor={`soc-title-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">Banner Title</Label>
-                          <Input
-                            id={`soc-title-${slot.slotNumber}`}
-                            placeholder="e.g. Society Special Festival Offer"
-                            value={slot.title}
-                            onChange={(e) => handleUpdateSocietyText(slot.slotNumber, "title", e.target.value)}
-                            className="h-9 text-xs sm:text-sm"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor={`soc-sub-${slot.slotNumber}`} className="text-xs font-semibold text-muted-foreground">Subtitle / Promotional Caption</Label>
-                          <Input
-                            id={`soc-sub-${slot.slotNumber}`}
-                            placeholder="e.g. Exclusive homemade delicacies from your neighbors"
-                            value={slot.subtitle}
-                            onChange={(e) => handleUpdateSocietyText(slot.slotNumber, "subtitle", e.target.value)}
-                            className="h-9 text-xs sm:text-sm"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Save Slot Button */}
-                      <div className="pt-2">
-                        <Button
-                          size="default"
-                          variant={slot.isDirty ? "default" : "outline"}
-                          disabled={!slot.isDirty || savingSocietySlot === slot.slotNumber}
-                          onClick={() => handleSaveSocietySlot(slot.slotNumber)}
-                          className={`h-9 text-xs font-bold px-3 gap-2 rounded-xl w-full justify-center transition-all shadow-2xs ${
-                            slot.isDirty
-                              ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm cursor-pointer"
-                              : "opacity-40 cursor-not-allowed bg-muted/20 text-muted-foreground border-border/50 pointer-events-auto"
-                          }`}
-                        >
-                          <Save className="size-3.5" />
-                          <span>
-                            {savingSocietySlot === slot.slotNumber
-                              ? "Saving Slot..."
-                              : slot.isDirty
-                              ? "Save Banner Changes *"
-                              : "Save Banner Changes"}
-                          </span>
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
+                  <HighlightSlotCard
+                    key={`${activeSection}-soc-${selectedSocietyId}-${slot.slotNumber}`}
+                    slot={slot}
+                    idPrefix={`${activeSection}-soc`}
+                    defaultTitle={`Society Banner ${slot.slotNumber}`}
+                    uploadLabel="Upload Society Banner"
+                    titlePlaceholder="e.g. Society Special Festival Offer"
+                    subtitlePlaceholder={
+                      isMarketplace
+                        ? "e.g. Exclusive local marketplace deals for your society"
+                        : "e.g. Exclusive homemade delicacies from your neighbors"
+                    }
+                    previewScope={
+                      isMarketplace
+                        ? `Marketplace • ${activeSociety?.name || "Society"}`
+                        : activeSociety?.name || "Society"
+                    }
+                    isSaving={savingSocietyKey === `${activeSection}:${slot.slotNumber}`}
+                    onToggleActive={handleToggleSocietyActive}
+                    onSelectImage={handleSocietyImageFileSelect}
+                    onRemoveImage={handleRemoveSocietyImage}
+                    onUpdateText={handleUpdateSocietyText}
+                    onSave={handleSaveSocietySlot}
+                    onInspect={setInspectingBanner}
+                  />
                 ))}
               </div>
             </div>
@@ -1401,8 +1513,8 @@ export function HighlightsPage() {
               <Smartphone className="size-4 text-primary" />
               <span>
                 {activeScopeTab === "society" && activeSociety
-                  ? `Customer App: ${activeSociety.name}`
-                  : "Customer App: Global Carousel"}
+                  ? `${sectionMeta.previewPrefix}: ${activeSociety.name}`
+                  : `${sectionMeta.previewPrefix}: Global Carousel`}
               </span>
             </DialogTitle>
             <DialogDescription className="text-xs">

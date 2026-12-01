@@ -1,66 +1,91 @@
 import { collection, collectionGroup, doc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 
-const COLLECTION_NAME = "app_highlights";
+export const HIGHLIGHT_SECTIONS = {
+  MOTHERS_KITCHEN: "mothers_kitchen",
+  MARKETPLACE: "marketplace",
+};
 
-const EMPTY_HIGHLIGHTS = [1, 2, 3, 4].map((slot) => ({
-  slotNumber: slot,
-  title: "",
-  subtitle: "",
-  imageUrl: "",
-  isActive: false,
-}));
+const SECTION_COLLECTIONS = {
+  [HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN]: {
+    global: "app_highlights",
+    societySubcollection: "highlights",
+  },
+  [HIGHLIGHT_SECTIONS.MARKETPLACE]: {
+    global: "marketplace_highlights",
+    societySubcollection: "marketplace_highlights",
+  },
+};
+
+function getSectionCollections(section) {
+  return SECTION_COLLECTIONS[section] || SECTION_COLLECTIONS[HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN];
+}
+
+function createEmptySlots(extraFields = {}) {
+  return [1, 2, 3, 4].map((slot) => ({
+    slotNumber: slot,
+    ...extraFields,
+    title: "",
+    subtitle: "",
+    imageUrl: "",
+    isActive: false,
+  }));
+}
+
+function normalizeSlotsSnapshot(snapshot, extraFields = {}) {
+  if (snapshot.empty) {
+    return createEmptySlots(extraFields);
+  }
+
+  const map = {};
+  snapshot.docs.forEach((d) => {
+    const data = d.data();
+    map[data.slotNumber] = { id: d.id, ...extraFields, ...data };
+  });
+
+  return [1, 2, 3, 4].map(
+    (slot) =>
+      map[slot] || {
+        slotNumber: slot,
+        ...extraFields,
+        title: "",
+        subtitle: "",
+        imageUrl: "",
+        isActive: false,
+      }
+  );
+}
 
 /**
- * Subscribes to the 4 customer app highlight slots from Firestore.
+ * Subscribes to the 4 global highlight slots for the given section:
+ * - Mother's Kitchen: `app_highlights`
+ * - Marketplace: `marketplace_highlights`
  */
-export function subscribeToHighlights(callback) {
+export function subscribeToHighlights(callback, section = HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
   if (!isFirebaseConfigured || !db) {
-    callback(EMPTY_HIGHLIGHTS);
+    callback(createEmptySlots());
     return () => {};
   }
 
-  const colRef = collection(db, COLLECTION_NAME);
+  const { global: collectionName } = getSectionCollections(section);
+  const colRef = collection(db, collectionName);
 
   return onSnapshot(
     colRef,
     (snapshot) => {
-      if (snapshot.empty) {
-        callback(EMPTY_HIGHLIGHTS);
-        return;
-      }
-
-      const map = {};
-      snapshot.docs.forEach((d) => {
-        const data = d.data();
-        map[data.slotNumber] = { id: d.id, ...data };
-      });
-
-      const result = [1, 2, 3, 4].map((slot) => {
-        return (
-          map[slot] || {
-            slotNumber: slot,
-            title: "",
-            subtitle: "",
-            imageUrl: "",
-            isActive: false,
-          }
-        );
-      });
-
-      callback(result);
+      callback(normalizeSlotsSnapshot(snapshot));
     },
     (err) => {
-      console.warn("Highlights subscription error:", err);
-      callback(EMPTY_HIGHLIGHTS);
+      console.warn(`Highlights (${section}) subscription error:`, err);
+      callback(createEmptySlots());
     }
   );
 }
 
 /**
- * Saves a highlight slot into Firestore.
+ * Saves a global highlight slot into Firestore for the given section.
  */
-export async function saveHighlightSlot(slotNumber, data) {
+export async function saveHighlightSlot(slotNumber, data, section = HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
   if (!isFirebaseConfigured || !db) {
     throw new Error("Firebase is not configured.");
   }
@@ -69,7 +94,8 @@ export async function saveHighlightSlot(slotNumber, data) {
     throw new Error("Base64 images cannot be saved directly to Firestore. Please upload to Cloud Storage.");
   }
 
-  const docRef = doc(db, COLLECTION_NAME, `slot-${slotNumber}`);
+  const { global: collectionName } = getSectionCollections(section);
+  const docRef = doc(db, collectionName, `slot-${slotNumber}`);
   return await setDoc(
     docRef,
     {
@@ -86,56 +112,39 @@ export async function saveHighlightSlot(slotNumber, data) {
 
 /**
  * Subscribes to the 4 society-specific highlight slots from Firestore:
- * societies/{societyId}/highlights
+ * - Mother's Kitchen: `societies/{societyId}/highlights`
+ * - Marketplace: `societies/{societyId}/marketplace_highlights`
  */
-export function subscribeToSocietyHighlights(societyId, callback) {
+export function subscribeToSocietyHighlights(societyId, callback, section = HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
   if (!isFirebaseConfigured || !db || !societyId) {
-    callback(EMPTY_HIGHLIGHTS);
+    callback(createEmptySlots());
     return () => {};
   }
 
-  const colRef = collection(db, "societies", societyId, "highlights");
+  const { societySubcollection } = getSectionCollections(section);
+  const colRef = collection(db, "societies", societyId, societySubcollection);
 
   return onSnapshot(
     colRef,
     (snapshot) => {
-      if (snapshot.empty) {
-        callback(EMPTY_HIGHLIGHTS);
-        return;
-      }
-
-      const map = {};
-      snapshot.docs.forEach((d) => {
-        const data = d.data();
-        map[data.slotNumber] = { id: d.id, ...data };
-      });
-
-      const result = [1, 2, 3, 4].map((slot) => {
-        return (
-          map[slot] || {
-            slotNumber: slot,
-            title: "",
-            subtitle: "",
-            imageUrl: "",
-            isActive: false,
-          }
-        );
-      });
-
-      callback(result);
+      callback(normalizeSlotsSnapshot(snapshot));
     },
     (err) => {
-      console.warn("Society highlights subscription error:", err);
-      callback(EMPTY_HIGHLIGHTS);
+      console.warn(`Society highlights (${section}) subscription error:`, err);
+      callback(createEmptySlots());
     }
   );
 }
 
 /**
- * Saves a society-specific highlight slot into Firestore:
- * societies/{societyId}/highlights/slot-{slotNumber}
+ * Saves a society-specific highlight slot into Firestore for the given section.
  */
-export async function saveSocietyHighlightSlot(societyId, slotNumber, data) {
+export async function saveSocietyHighlightSlot(
+  societyId,
+  slotNumber,
+  data,
+  section = HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN
+) {
   if (!isFirebaseConfigured || !db) {
     throw new Error("Firebase is not configured.");
   }
@@ -147,7 +156,8 @@ export async function saveSocietyHighlightSlot(societyId, slotNumber, data) {
     throw new Error("Base64 images cannot be saved directly to Firestore. Please upload to Cloud Storage.");
   }
 
-  const docRef = doc(db, "societies", societyId, "highlights", `slot-${slotNumber}`);
+  const { societySubcollection } = getSectionCollections(section);
+  const docRef = doc(db, "societies", societyId, societySubcollection, `slot-${slotNumber}`);
   return await setDoc(
     docRef,
     {
@@ -164,16 +174,17 @@ export async function saveSocietyHighlightSlot(societyId, slotNumber, data) {
 }
 
 /**
- * Subscribes to all society highlights across all societies using a collectionGroup query.
- * Returns a map of societyId -> array of slot objects.
+ * Subscribes to all society highlights across all societies for the given section via collectionGroup.
+ * Returns a map of societyId -> array of 4 slot objects.
  */
-export function subscribeToAllSocietyHighlights(callback) {
+export function subscribeToAllSocietyHighlights(callback, section = HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
   if (!isFirebaseConfigured || !db) {
     callback({});
     return () => {};
   }
 
-  const groupRef = collectionGroup(db, "highlights");
+  const { societySubcollection } = getSectionCollections(section);
+  const groupRef = collectionGroup(db, societySubcollection);
 
   return onSnapshot(
     groupRef,
@@ -197,8 +208,8 @@ export function subscribeToAllSocietyHighlights(callback) {
 
       const resultMap = {};
       Object.keys(map).forEach((socId) => {
-        resultMap[socId] = [1, 2, 3, 4].map((slot) => {
-          return (
+        resultMap[socId] = [1, 2, 3, 4].map(
+          (slot) =>
             map[socId][slot] || {
               slotNumber: slot,
               societyId: socId,
@@ -207,16 +218,14 @@ export function subscribeToAllSocietyHighlights(callback) {
               imageUrl: "",
               isActive: false,
             }
-          );
-        });
+        );
       });
 
       callback(resultMap);
     },
     (err) => {
-      console.warn("All society highlights subscription error:", err);
+      console.warn(`All society highlights (${section}) subscription error:`, err);
       callback({});
     }
   );
 }
-
