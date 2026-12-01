@@ -7,7 +7,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
-import { toTitleCase, formatCurrency } from "@/lib/utils";
+import { toTitleCase } from "@/lib/utils";
 
 const NOTIFICATIONS_COLLECTION = "admin_notifications";
 const READ_IDS_KEY = "mk_admin_read_notification_ids";
@@ -81,12 +81,12 @@ export async function createAdminNotification({ title, description, type = "syst
 /**
  * Real-time subscription to actual live system notifications across:
  * 1. Admin notifications collection (system/admin events within 2 days)
- * 2. Real incoming orders (orders placed/delivered within 2 days)
- * 3. Registered chefs / active cooks (within 2 days)
- * 4. Newly registered societies (within 2 days)
+ * 2. Registered chefs / active cooks (within 2 days)
+ * 3. Newly registered societies (within 2 days)
  *
  * Rules:
  * - Strictly excludes events older than 2 days.
+ * - Order placement/delivery/cancellation notifications are disabled for the admin bell.
  * - Societies: only notify ONCE at initial registration (no loops or recurring 'Society Active' alerts).
  * - Status changes (enabled/disabled): logged as discrete single events via createAdminNotification.
  */
@@ -97,7 +97,6 @@ export function subscribeToAdminNotifications(callback) {
   }
 
   let explicitNotifs = [];
-  let ordersList = [];
   let chefsList = [];
   let societiesList = [];
 
@@ -109,6 +108,8 @@ export function subscribeToAdminNotifications(callback) {
     // 1. Explicit admin notifications from Firestore (Status changes, broadcasts, admin alerts)
     explicitNotifs.forEach((docSnap) => {
       const data = docSnap.data();
+      if (data.type === "order") return;
+
       const date = parseTimestamp(data.createdAt);
       if (!date || !isWithinTwoDays(date)) return;
 
@@ -126,42 +127,7 @@ export function subscribeToAdminNotifications(callback) {
       });
     });
 
-    // 2. Real Orders (within the last 2 days)
-    ordersList.forEach((order) => {
-      const date = parseTimestamp(order.createdAt || order.timestamp || order.date);
-      if (!date || !isWithinTwoDays(date)) return;
-
-      const id = `ord_${order.id}`;
-      if (dismissedIds.has(id)) return;
-
-      const amount = Number(order.totalAmount || order.amount || order.itemTotal || 0);
-      const society = order.deliveryAddress?.societyName || order.societyName || "Society";
-      const cust = order.customerName || order.userName || "Customer";
-      const ordNum = order.orderNumber || `#${order.id.slice(0, 8)}`;
-
-      let title = `Order Placed ${ordNum}`;
-      let description = `${cust} placed an order of ${formatCurrency(amount)} in ${society}.`;
-
-      if (order.status === "delivered") {
-        title = `Order Delivered ${ordNum}`;
-        description = `Order for ${cust} (${formatCurrency(amount)}) was delivered in ${society}.`;
-      } else if (order.status === "cancelled" || order.status === "rejected") {
-        title = `Order Cancelled ${ordNum}`;
-        description = `Order ${ordNum} in ${society} was cancelled${order.rejectionReason ? `: ${order.rejectionReason}` : "."}`;
-      }
-
-      combined.push({
-        id,
-        title,
-        description,
-        type: "order",
-        link: "/super-admin/reports",
-        timestamp: date,
-        read: readIds.has(id),
-      });
-    });
-
-    // 3. Real Chefs (only newly registered within the last 2 days)
+    // 2. Real Chefs (only newly registered within the last 2 days)
     chefsList.forEach((chef) => {
       const regDate = parseTimestamp(chef.createdAt);
       if (regDate && isWithinTwoDays(regDate)) {
@@ -252,15 +218,6 @@ export function subscribeToAdminNotifications(callback) {
     () => {}
   );
 
-  const unsubOrders = onSnapshot(
-    collection(db, "orders"),
-    (snap) => {
-      ordersList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      updateSubscribers();
-    },
-    () => {}
-  );
-
   const unsubChefs = onSnapshot(
     collection(db, "chefs"),
     (snap) => {
@@ -291,7 +248,6 @@ export function subscribeToAdminNotifications(callback) {
 
   return () => {
     unsubNotifs();
-    unsubOrders();
     unsubChefs();
     unsubSocieties();
     if (typeof window !== "undefined") {

@@ -993,8 +993,11 @@ export function HighlightsPage() {
           <button
             type="button"
             onClick={() => {
-              setActiveSection(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
-              setShowAllConfiguredSocieties(false);
+              if (activeSection !== HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
+                setActiveSection(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
+                setActiveScopeTab("global");
+                setShowAllConfiguredSocieties(false);
+              }
             }}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               activeSection === HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN
@@ -1009,8 +1012,11 @@ export function HighlightsPage() {
           <button
             type="button"
             onClick={() => {
-              setActiveSection(HIGHLIGHT_SECTIONS.MARKETPLACE);
-              setShowAllConfiguredSocieties(false);
+              if (activeSection !== HIGHLIGHT_SECTIONS.MARKETPLACE) {
+                setActiveSection(HIGHLIGHT_SECTIONS.MARKETPLACE);
+                setActiveScopeTab("global");
+                setShowAllConfiguredSocieties(false);
+              }
             }}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               activeSection === HIGHLIGHT_SECTIONS.MARKETPLACE
