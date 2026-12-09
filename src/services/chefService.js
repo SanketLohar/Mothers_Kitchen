@@ -12,6 +12,11 @@ import {
 import { initializeApp, getApps } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
 import { db, firebaseConfig, isFirebaseConfigured } from "@/lib/firebase";
+import {
+  getCurrentAdminOwner,
+  isRecordOwnedByCurrentAdmin,
+  isLocationInAdminTerritory,
+} from "@/lib/adminSession";
 
 const COLLECTION_NAME = "users";
 
@@ -72,23 +77,26 @@ export async function createChefAuthAccount({ email, mobileNumber, password, ful
  *   isActive         — controlled by chef mobile app (self-deactivation)
  *   isDeactivatedByAdmin — controlled by Super Admin dashboard
  */
-export function subscribeToChefs(callback, onError) {
+export function subscribeToChefs(callback, onError, options = {}) {
   if (!isFirebaseConfigured || !db) {
     callback([], true);
     return () => {};
   }
 
   const colRef = collection(db, COLLECTION_NAME);
+  let latestDocs = [];
 
-  return onSnapshot(
-    colRef,
-    (snapshot) => {
-      if (snapshot.empty) {
-        callback([], true /* isEmptyInFirestore */);
-        return;
-      }
+  const emitScoped = () => {
+    if (!latestDocs.length) {
+      callback([], true /* isEmptyInFirestore */);
+      return;
+    }
 
-      const list = snapshot.docs.map((docSnap) => {
+    const owner = getCurrentAdminOwner();
+    const allowAll = Boolean(options?.includeAllForSuperAdmin && owner.isSuperAdmin);
+    const list = latestDocs
+      .filter((docSnap) => allowAll || isRecordOwnedByCurrentAdmin(docSnap.data(), owner))
+      .map((docSnap) => {
         const data = docSnap.data();
         const cleanMobile = (data.mobileNumber || "").replace(/\D/g, "");
 
@@ -140,14 +148,21 @@ export function subscribeToChefs(callback, onError) {
         };
       });
 
-      // Sort by createdAt descending robustly
-      list.sort((a, b) => {
-        const tA = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime() || 0;
-        const tB = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime() || 0;
-        return tB - tA;
-      });
+    // Sort by createdAt descending robustly
+    list.sort((a, b) => {
+      const tA = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime() || 0;
+      const tB = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime() || 0;
+      return tB - tA;
+    });
 
-      callback(list, false);
+    callback(list, false);
+  };
+
+  const unsubSnapshot = onSnapshot(
+    colRef,
+    (snapshot) => {
+      latestDocs = snapshot.empty ? [] : snapshot.docs;
+      emitScoped();
     },
     (error) => {
       console.warn("Firestore chefs subscription error:", error);
@@ -155,6 +170,18 @@ export function subscribeToChefs(callback, onError) {
       callback([], true);
     }
   );
+
+  const handleSessionChange = () => emitScoped();
+  if (typeof window !== "undefined") {
+    window.addEventListener("mk-admin-session-changed", handleSessionChange);
+  }
+
+  return () => {
+    unsubSnapshot();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("mk-admin-session-changed", handleSessionChange);
+    }
+  };
 }
 
 /**
@@ -204,14 +231,17 @@ export async function syncChefToSocieties(userId, userData, assignedSocieties, b
   if (!isFirebaseConfigured || !db) return;
 
   try {
+    const owner = getCurrentAdminOwner();
     const societiesSnap = await getDocs(collection(db, "societies"));
     const allAssigned = Array.from(new Set([...(assignedSocieties || []), baseSociety].filter(Boolean)));
     const cleanMobile = (userData.mobileNumber || "").replace(/\D/g, "");
     const role = userData.role === "marketplace" ? "seller" : (userData.role || "chef");
 
-    // Process all societies concurrently using Promise.all
+    // Process societies owned by active admin (or any society when triggered by Super Admin)
     await Promise.all(
-      societiesSnap.docs.map(async (socDoc) => {
+      societiesSnap.docs
+        .filter((socDoc) => owner.isSuperAdmin || isRecordOwnedByCurrentAdmin(socDoc.data(), owner))
+        .map(async (socDoc) => {
         const socData = socDoc.data();
         const socName = socData.name;
         const socId = socDoc.id;
@@ -241,6 +271,8 @@ export async function syncChefToSocieties(userId, userData, assignedSocieties, b
               authEmail: userData.authEmail || (cleanMobile ? `${cleanMobile}@motherskitchen.com` : ""),
               photoUrl: userData.photoUrl || "",
               baseSociety: userData.baseSociety || "",
+              createdByAdminId: userData.createdByAdminId || owner.uid || "",
+              createdByAdminEmail: userData.createdByAdminEmail || owner.email || "",
               isActive,
               isDeactivatedByAdmin: isDeactivated,
               status: isDeactivated ? "disabled" : "enabled",
@@ -292,6 +324,12 @@ export async function createChef(data) {
   }
 
   const role = data.role === "marketplace" ? "seller" : (data.role || "chef");
+  const owner = getCurrentAdminOwner();
+  if (!owner.isSuperAdmin && !isLocationInAdminTerritory(data.city, data.area, owner)) {
+    throw new Error(
+      `You can only register users inside your assigned area (${owner.assignedArea || "N/A"}, ${owner.assignedCity || "N/A"}).`
+    );
+  }
   const userId = data.id || await getNextUserId(role);
   const userRef = doc(db, COLLECTION_NAME, userId);
 
@@ -314,6 +352,8 @@ export async function createChef(data) {
     id: userId,
     chefId: userId,
     role,
+    createdByAdminId: data.createdByAdminId || owner.uid || "",
+    createdByAdminEmail: data.createdByAdminEmail || owner.email || "",
     fullName: data.fullName.trim(),
     name: data.fullName.trim(),
     mobileNumber: data.mobileNumber.trim(),
@@ -357,6 +397,13 @@ export async function createChef(data) {
 export async function updateChef(chefId, data) {
   if (!isFirebaseConfigured || !db) {
     throw new Error("Firebase is not configured.");
+  }
+
+  const owner = getCurrentAdminOwner();
+  if (!owner.isSuperAdmin && !isLocationInAdminTerritory(data.city, data.area, owner)) {
+    throw new Error(
+      `You can only update users inside your assigned area (${owner.assignedArea || "N/A"}, ${owner.assignedCity || "N/A"}).`
+    );
   }
 
   if (data.photoUrl && data.photoUrl.startsWith("data:")) {
@@ -504,16 +551,19 @@ export async function updateChefStatus(chefId, { isDeactivatedByAdmin, isActive 
 
   await updateDoc(docRef, updateData);
 
-  // Sync into subcollections under matching societies in background
+  // Sync into subcollections under matching owned societies in background
   try {
+    const owner = getCurrentAdminOwner();
     const societiesSnap = await getDocs(collection(db, "societies"));
     await Promise.all(
-      societiesSnap.docs.map(async (socDoc) => {
-        const subRef = doc(db, "societies", socDoc.id, "users", chefId);
-        try {
-          await updateDoc(subRef, updateData);
-        } catch {}
-      })
+      societiesSnap.docs
+        .filter((socDoc) => owner.isSuperAdmin || isRecordOwnedByCurrentAdmin(socDoc.data(), owner))
+        .map(async (socDoc) => {
+          const subRef = doc(db, "societies", socDoc.id, "users", chefId);
+          try {
+            await updateDoc(subRef, updateData);
+          } catch {}
+        })
     );
   } catch (err) {
     console.warn("Could not sync user status to subcollections:", err);
@@ -532,20 +582,22 @@ export async function toggleAdminDeactivation(chefId, deactivate) {
 }
 
 /**
- * Deletes a User from Firestore and removes from all societies subcollections.
+ * Deletes a User from Firestore and removes from owned societies subcollections.
  */
 export async function deleteChef(chefId) {
   if (!isFirebaseConfigured || !db) {
     throw new Error("Firebase is not configured.");
   }
 
+  const owner = getCurrentAdminOwner();
   const docRef = doc(db, COLLECTION_NAME, chefId);
   await deleteDoc(docRef);
 
-  // Delete from all society subcollections
+  // Delete from owned society subcollections
   try {
     const societiesSnap = await getDocs(collection(db, "societies"));
     for (const socDoc of societiesSnap.docs) {
+      if (!owner.isSuperAdmin && !isRecordOwnedByCurrentAdmin(socDoc.data(), owner)) continue;
       const subUserRef = doc(db, "societies", socDoc.id, "users", chefId);
       try {
         await deleteDoc(subUserRef);
@@ -574,13 +626,17 @@ export async function syncExistingChefsToSocieties() {
   if (!isFirebaseConfigured || !db) return;
 
   try {
+    const owner = getCurrentAdminOwner();
     const usersSnap = await getDocs(collection(db, COLLECTION_NAME));
     const societiesSnap = await getDocs(collection(db, "societies"));
 
-    const users = usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const users = usersSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((u) => isRecordOwnedByCurrentAdmin(u, owner));
 
     for (const socDoc of societiesSnap.docs) {
       const socData = socDoc.data();
+      if (!isRecordOwnedByCurrentAdmin(socData, owner)) continue;
       const socName = socData.name;
       const socId = socDoc.id;
 

@@ -37,6 +37,16 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { formatCurrency, toTitleCase } from "@/lib/utils";
+import {
+  doesCustomerMatchSocieties,
+  doesOrderMatchAdminScope,
+  isSuperAdminSession,
+} from "@/lib/adminSession";
+import {
+  getAcceptedOrderRevenue,
+  isAcceptedRevenueStatus,
+  isRejectedOrCancelledStatus,
+} from "@/lib/orderMetrics";
 import { exportToExcel } from "@/lib/excel-export";
 import { toast } from "sonner";
 import { subscribeToDashboardKpis } from "@/services/dashboardService";
@@ -82,8 +92,19 @@ export function StatisticsReportsPage() {
   });
   const [societies, setSocieties] = useState([]);
   const [chefs, setChefs] = useState([]);
-  const [orders, setOrders] = useState([]);
-  const [customers, setCustomers] = useState([]);
+  const [rawOrders, setRawOrders] = useState([]);
+  const [rawCustomers, setRawCustomers] = useState([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(() => isSuperAdminSession());
+
+  const orders = useMemo(
+    () => (isSuperAdmin ? rawOrders : rawOrders.filter((o) => doesOrderMatchAdminScope(o, societies, chefs))),
+    [isSuperAdmin, rawOrders, societies, chefs]
+  );
+
+  const customers = useMemo(
+    () => (isSuperAdmin ? rawCustomers : rawCustomers.filter((c) => doesCustomerMatchSocieties(c, societies))),
+    [isSuperAdmin, rawCustomers, societies]
+  );
 
   // Collapsible states — collapsed by default as requested
   const [isChefCustomerExpanded, setIsChefCustomerExpanded] = useState(false);
@@ -108,20 +129,35 @@ export function StatisticsReportsPage() {
       setStats(liveStats);
     });
 
-    const unsubSocs = subscribeToSocieties((list) => {
-      setSocieties(list || []);
-    });
+    const unsubSocs = subscribeToSocieties(
+      (list) => {
+        setSocieties(list || []);
+      },
+      undefined,
+      { includeAllForSuperAdmin: true }
+    );
 
-    const unsubChefs = subscribeToChefs((list) => {
-      setChefs(list || []);
-    });
+    const unsubChefs = subscribeToChefs(
+      (list) => {
+        setChefs(list || []);
+      },
+      undefined,
+      { includeAllForSuperAdmin: true }
+    );
+
+    const handleSessionChange = () => {
+      setIsSuperAdmin(isSuperAdminSession());
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("mk-admin-session-changed", handleSessionChange);
+    }
 
     const unsubOrders = subscribeToOrders((list) => {
-      setOrders(list || []);
+      setRawOrders(list || []);
     });
 
     const unsubCustomers = subscribeToCustomers((list) => {
-      setCustomers(list || []);
+      setRawCustomers(list || []);
     });
 
     return () => {
@@ -130,6 +166,9 @@ export function StatisticsReportsPage() {
       unsubChefs();
       unsubOrders();
       unsubCustomers();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("mk-admin-session-changed", handleSessionChange);
+      }
     };
   }, []);
 
@@ -187,9 +226,7 @@ export function StatisticsReportsPage() {
     const totalOrdersCount = filteredOrdersByPeriod.length;
     let totalRevenueSum = 0;
     filteredOrdersByPeriod.forEach((o) => {
-      if (o.status !== "rejected" && o.status !== "cancelled") {
-        totalRevenueSum += Number(o.totalAmount || o.amount || o.itemTotal || 0);
-      }
+      totalRevenueSum += getAcceptedOrderRevenue(o);
     });
 
     return {
@@ -296,9 +333,7 @@ export function StatisticsReportsPage() {
       const totalOrdersCount = matchingOrders.length;
       let totalRevenueSum = 0;
       matchingOrders.forEach((o) => {
-        if (o.status !== "rejected" && o.status !== "cancelled") {
-          totalRevenueSum += Number(o.totalAmount || o.amount || o.itemTotal || 0);
-        }
+        totalRevenueSum += getAcceptedOrderRevenue(o);
       });
 
       return {
@@ -384,16 +419,16 @@ export function StatisticsReportsPage() {
             const price = Number(it.totalPrice || it.subtotal || (Number(it.unitPrice || it.pricePerPlate || 0) * qty) || 0);
             const itemSt = String(it.itemStatus || it.status || it.orderStatus || subSt || "").toLowerCase();
 
-            if (itemSt === "rejected" || itemSt === "cancelled") {
-              rejectedItems += qty;
-              orderRejectedQty += qty;
-            } else {
+            if (isAcceptedRevenueStatus(itemSt)) {
               acceptedItems += qty;
               orderAcceptedQty += qty;
               chefRevenue += price;
+            } else if (isRejectedOrCancelledStatus(itemSt)) {
+              rejectedItems += qty;
+              orderRejectedQty += qty;
             }
           });
-          isOrderRejected = subSt === "rejected" || subSt === "cancelled" || (orderAcceptedQty === 0 && orderRejectedQty > 0);
+          isOrderRejected = isRejectedOrCancelledStatus(subSt) || (orderAcceptedQty === 0 && orderRejectedQty > 0);
         } else if (chefItems.length > 0) {
           const chefSt = String(order.chefStatuses?.[chefId] || order.chefStatuses?.[matchingKey] || order.status || "").toLowerCase();
           chefItems.forEach((it) => {
@@ -401,24 +436,24 @@ export function StatisticsReportsPage() {
             const price = Number(it.totalPrice || it.subtotal || (Number(it.unitPrice || it.pricePerPlate || 0) * qty) || 0);
             const itemSt = String(it.itemStatus || it.status || it.orderStatus || chefSt || "").toLowerCase();
 
-            if (itemSt === "rejected" || itemSt === "cancelled") {
-              rejectedItems += qty;
-              orderRejectedQty += qty;
-            } else {
+            if (isAcceptedRevenueStatus(itemSt)) {
               acceptedItems += qty;
               orderAcceptedQty += qty;
               chefRevenue += price;
+            } else if (isRejectedOrCancelledStatus(itemSt)) {
+              rejectedItems += qty;
+              orderRejectedQty += qty;
             }
           });
-          isOrderRejected = chefSt.includes("reject") || (orderAcceptedQty === 0 && orderRejectedQty > 0);
+          isOrderRejected = isRejectedOrCancelledStatus(chefSt) || (orderAcceptedQty === 0 && orderRejectedQty > 0);
         } else {
           const orderSt = String(order.chefStatuses?.[chefId] || order.chefStatuses?.[matchingKey] || order.status || "").toLowerCase();
-          if (orderSt.includes("reject") || orderSt.includes("cancel")) {
-            rejectedItems += 1;
-            isOrderRejected = true;
-          } else {
+          if (isAcceptedRevenueStatus(orderSt)) {
             acceptedItems += 1;
             chefRevenue += Number(subOrder?.totalAmount || order.totalAmount || 0);
+          } else if (isRejectedOrCancelledStatus(orderSt)) {
+            rejectedItems += 1;
+            isOrderRejected = true;
           }
         }
 

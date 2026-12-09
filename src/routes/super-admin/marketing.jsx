@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { toTitleCase } from "@/lib/utils";
+import { doesCustomerMatchSocieties } from "@/lib/adminSession";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { subscribeToSocieties } from "@/services/societyService";
 import { subscribeToCustomers } from "@/services/customerService";
@@ -124,9 +125,9 @@ export function MarketingPage() {
     }
   }, [filterOptions.societies, selectedSociety]);
 
-  // Filtered customer pool
+  // Filtered customer pool (scoped to current admin's societies)
   const filteredCustomers = useMemo(() => {
-    const pool = customersList;
+    const pool = customersList.filter((cust) => doesCustomerMatchSocieties(cust, societiesList));
     return pool.filter((cust) => {
       const q = searchQuery.toLowerCase().trim();
       const matchesSearch = !q || (cust.fullName || cust.name || "").toLowerCase().includes(q) || (cust.mobileNumber || cust.mobile || "").includes(q);
@@ -135,7 +136,7 @@ export function MarketingPage() {
       const matchesSociety = selectedSociety === "all" || cust.society === selectedSociety;
       return matchesSearch && matchesCity && matchesArea && matchesSociety;
     });
-  }, [customersList, searchQuery, selectedCity, selectedArea, selectedSociety]);
+  }, [customersList, societiesList, searchQuery, selectedCity, selectedArea, selectedSociety]);
 
   const handleSelectAll = (checked) => {
     if (checked) {

@@ -30,12 +30,27 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == customerId;
     }
 
+    // Helper: Verify caller is an enabled Sub-Admin in the `admins` collection
+    function isActiveSubAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status != 'disabled';
+    }
+
+    // 0. Portal Admins Collection (Super Admin manages Sub-Admins)
+    match /admins/{adminId} {
+      allow get: if isSuperAdmin() || (isAuthenticated() && request.auth.uid == adminId);
+      allow list, write: if isSuperAdmin();
+    }
+
     // 1. Users Collection (Chefs & Sellers)
     // Public read so customer and chef apps can fetch active cooks/sellers.
-    // Super Admin or owner chef can create/update.
+    // Super Admin, owning Sub-Admin, or owner chef can create/update.
     match /users/{userId} {
       allow read: if true;
-      allow write: if isSuperAdmin() || isOwnerChef(userId) || isAuthenticated();
+      allow create: if isSuperAdmin() || (isActiveSubAdmin() && request.resource.data.createdByAdminId == request.auth.uid) || isOwnerChef(userId);
+      allow update: if isSuperAdmin() || (isActiveSubAdmin() && resource.data.createdByAdminId == request.auth.uid) || isOwnerChef(userId) || (isAuthenticated() && resource.data.authUid == request.auth.uid);
+      allow delete: if isSuperAdmin() || (isActiveSubAdmin() && resource.data.createdByAdminId == request.auth.uid);
     }
 
     // Legacy fallback match for 'chefs' collection
@@ -49,7 +64,8 @@ service cloud.firestore {
     // Super Admin can manage societies and society users/highlights.
     match /societies/{societyId} {
       allow read: if true;
-      allow write: if isSuperAdmin() || isAuthenticated();
+      allow create: if isSuperAdmin() || (isActiveSubAdmin() && request.resource.data.createdByAdminId == request.auth.uid);
+      allow update, delete: if isSuperAdmin() || (isActiveSubAdmin() && resource.data.createdByAdminId == request.auth.uid);
 
       match /users/{userId} {
         allow read: if true;

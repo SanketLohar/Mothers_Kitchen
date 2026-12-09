@@ -16,16 +16,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { isFirebaseConfigured, auth } from "@/lib/firebase";
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import {
+  SUPER_ADMIN_EMAIL,
+  getCurrentAdminSession,
+  saveAdminSession,
+  clearAdminSession,
+  isValidPortalSession,
+} from "@/lib/adminSession";
+import { ensureSuperAdminRecord, getAdminRecord } from "@/services/adminService";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
 });
 
-// Approved Super Admin emails (like Laundrysta pattern)
-const SUPER_ADMIN_EMAILS = [
-  "admin@motherskitchen.com",
-];
+// Approved Super Admin emails
+const SUPER_ADMIN_EMAILS = [SUPER_ADMIN_EMAIL];
 
 function LoginPage() {
   const [email, setEmail] = useState("");
@@ -35,18 +41,13 @@ function LoginPage() {
 
   const navigate = useNavigate();
 
-  // If already authenticated, redirect to Super Admin dashboard
+  // If already authenticated, redirect to portal dashboard
   useEffect(() => {
-    const saved = typeof window !== "undefined" ? localStorage.getItem("mk_admin_session") : null;
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed?.role === "super-admin") {
-          navigate({ to: "/super-admin" });
-        }
-      } catch {
-        localStorage.removeItem("mk_admin_session");
-      }
+    const parsed = getCurrentAdminSession();
+    if (isValidPortalSession(parsed)) {
+      navigate({ to: "/super-admin" });
+    } else if (parsed) {
+      clearAdminSession();
     }
   }, [navigate]);
 
@@ -65,17 +66,16 @@ function LoginPage() {
 
     if (!isFirebaseConfigured) {
       // Offline / Demo Mode Login
+      const isSuper = SUPER_ADMIN_EMAILS.includes(cleanEmail);
       setTimeout(() => {
-        localStorage.setItem(
-          "mk_admin_session",
-          JSON.stringify({
-            role: "super-admin",
-            email: cleanEmail,
-            name: "Super Admin",
-            mode: "demo",
-            timestamp: Date.now(),
-          })
-        );
+        saveAdminSession({
+          role: isSuper ? "super-admin" : "admin",
+          email: cleanEmail,
+          name: isSuper ? "Super Admin" : "Admin",
+          uid: isSuper ? "demo-super-admin" : `demo-admin-${cleanEmail}`,
+          mode: "demo",
+          timestamp: Date.now(),
+        });
         toast.success("Welcome back! Signed in under Demo Mode.");
         setLoading(false);
         navigate({ to: "/super-admin" });
@@ -88,30 +88,54 @@ function LoginPage() {
       const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
       const tokenResult = await userCredential.user.getIdTokenResult();
 
-      // Check either authorized super admin emails OR Firebase custom claims
       const isSuperAdmin =
         SUPER_ADMIN_EMAILS.includes(cleanEmail) ||
         tokenResult.claims.role === "super-admin" ||
         tokenResult.claims.admin === true;
 
-      if (!isSuperAdmin) {
-        toast.error("Access denied: You do not have Super Admin permissions.");
+      if (isSuperAdmin) {
+        await ensureSuperAdminRecord(userCredential.user);
+        saveAdminSession({
+          role: "super-admin",
+          email: cleanEmail,
+          name: userCredential.user.displayName || "Super Admin",
+          uid: userCredential.user.uid,
+          mode: "live",
+          timestamp: Date.now(),
+        });
+        toast.success("Authentication successful. Welcome Super Admin!");
+        setLoading(false);
+        navigate({ to: "/super-admin" });
+        return;
+      }
+
+      // Check Sub-Admin record in Firestore `admins/{uid}`
+      const adminDoc = await getAdminRecord(userCredential.user.uid);
+      if (!adminDoc || (adminDoc.role !== "admin" && adminDoc.role !== "super-admin")) {
+        await signOut(auth).catch(() => {});
+        toast.error("Access denied: You do not have Admin permissions.");
         setLoading(false);
         return;
       }
 
-      localStorage.setItem(
-        "mk_admin_session",
-        JSON.stringify({
-          role: "super-admin",
-          email: cleanEmail,
-          name: "Super Admin",
-          uid: userCredential.user.uid,
-          mode: "live",
-          timestamp: Date.now(),
-        })
-      );
-      toast.success("Authentication successful. Welcome Super Admin!");
+      if (adminDoc.status === "disabled" || adminDoc.isEnabled === false) {
+        await signOut(auth).catch(() => {});
+        toast.error("Access denied: Your admin account has been disabled by Super Admin.");
+        setLoading(false);
+        return;
+      }
+
+      saveAdminSession({
+        role: adminDoc.role || "admin",
+        email: cleanEmail,
+        name: adminDoc.name || userCredential.user.displayName || "Admin",
+        uid: userCredential.user.uid,
+        assignedCity: adminDoc.city || "",
+        assignedArea: adminDoc.area || "",
+        mode: "live",
+        timestamp: Date.now(),
+      });
+      toast.success(`Welcome back, ${adminDoc.name || "Admin"}!`);
       setLoading(false);
       navigate({ to: "/super-admin" });
     } catch (err) {

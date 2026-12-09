@@ -44,6 +44,7 @@ import {
 import { toast } from "sonner";
 import { exportToExcel } from "@/lib/excel-export";
 import { toTitleCase } from "@/lib/utils";
+import { doesCustomerMatchSocieties } from "@/lib/adminSession";
 import { subscribeToCustomers } from "@/services/customerService";
 import { subscribeToSocieties } from "@/services/societyService";
 
@@ -126,9 +127,11 @@ export function CustomersPage() {
     }
   }, [filterOptions.societies, selectedSociety]);
 
-  // Filtered customer set matching active criteria
+  // Filtered customer set matching active criteria (scoped to current admin's societies)
   const filteredCustomers = useMemo(() => {
     return customers.filter((cust) => {
+      if (!doesCustomerMatchSocieties(cust, societiesList)) return false;
+
       const q = searchQuery.toLowerCase().trim();
       const custName = String(cust.name || cust.fullName || "").toLowerCase();
       const custPhone = String(cust.mobileNumber || cust.mobile || "").toLowerCase();
@@ -146,7 +149,7 @@ export function CustomersPage() {
 
       return matchesSearch && matchesCity && matchesArea && matchesSociety;
     });
-  }, [customers, searchQuery, selectedCity, selectedArea, selectedSociety]);
+  }, [customers, societiesList, searchQuery, selectedCity, selectedArea, selectedSociety]);
 
   // Pagination calculation
   const totalItems = filteredCustomers.length;

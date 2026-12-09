@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SuperAdminIndexRouteImport } from './routes/super-admin/index'
+import { Route as SuperAdminAdminsRouteImport } from './routes/super-admin/admins'
 import { Route as SuperAdminChefsRouteImport } from './routes/super-admin/chefs'
 import { Route as SuperAdminCustomersRouteImport } from './routes/super-admin/customers'
 import { Route as SuperAdminHighlightsRouteImport } from './routes/super-admin/highlights'
@@ -32,6 +33,11 @@ const LoginRoute = LoginRouteImport.update({
 const SuperAdminIndexRoute = SuperAdminIndexRouteImport.update({
   id: '/super-admin/',
   path: '/super-admin/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SuperAdminAdminsRoute = SuperAdminAdminsRouteImport.update({
+  id: '/super-admin/admins',
+  path: '/super-admin/admins',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SuperAdminChefsRoute = SuperAdminChefsRouteImport.update({
@@ -68,6 +74,7 @@ const SuperAdminSocietyRoute = SuperAdminSocietyRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
@@ -79,6 +86,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
@@ -91,6 +99,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
@@ -104,6 +113,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/highlights'
@@ -115,6 +125,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/highlights'
@@ -126,6 +137,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/login'
+    | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/highlights'
@@ -138,6 +150,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LoginRoute: typeof LoginRoute
+  SuperAdminAdminsRoute: typeof SuperAdminAdminsRoute
   SuperAdminChefsRoute: typeof SuperAdminChefsRoute
   SuperAdminCustomersRoute: typeof SuperAdminCustomersRoute
   SuperAdminHighlightsRoute: typeof SuperAdminHighlightsRoute
@@ -168,6 +181,13 @@ declare module '@tanstack/react-router' {
       path: '/super-admin'
       fullPath: '/super-admin/'
       preLoaderRoute: typeof SuperAdminIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/super-admin/admins': {
+      id: '/super-admin/admins'
+      path: '/super-admin/admins'
+      fullPath: '/super-admin/admins'
+      preLoaderRoute: typeof SuperAdminAdminsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/super-admin/chefs': {
@@ -218,6 +238,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LoginRoute: LoginRoute,
+  SuperAdminAdminsRoute: SuperAdminAdminsRoute,
   SuperAdminChefsRoute: SuperAdminChefsRoute,
   SuperAdminCustomersRoute: SuperAdminCustomersRoute,
   SuperAdminHighlightsRoute: SuperAdminHighlightsRoute,

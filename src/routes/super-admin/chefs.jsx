@@ -76,6 +76,11 @@ import { isFirebaseConfigured } from "@/lib/firebase";
 import { exportToExcel } from "@/lib/excel-export";
 import { formatCurrency, toTitleCase } from "@/lib/utils";
 import {
+  validateChefForm,
+  sanitizeMobileInput,
+  formatAadharInput,
+} from "@/lib/validation";
+import {
   subscribeToChefs,
   createChef,
   updateChef,
@@ -87,6 +92,16 @@ import {
 import { uploadChefProfilePhoto } from "@/services/storageService";
 import { subscribeToSocieties } from "@/services/societyService";
 import { createAdminNotification } from "@/services/notificationService";
+import { subscribeToAdmins } from "@/services/adminService";
+import {
+  isSuperAdminSession,
+  getCurrentAdminOwner,
+  getAdminAssignedTerritory,
+  isLocationInAdminTerritory,
+  isRecordOwnedByCurrentAdmin,
+  matchesAdminScopeFilter,
+  getRecordOwnerName,
+} from "@/lib/adminSession";
 
 export const Route = createFileRoute("/super-admin/chefs")({
   component: ChefManagementPage,
@@ -162,8 +177,21 @@ function formatChefAddress(chef) {
 }
 
 export function ChefManagementPage() {
+  const isSuperAdmin = isSuperAdminSession();
+  const territory = getAdminAssignedTerritory();
+  const isTerritoryLocked = Boolean(
+    territory.isRestricted && territory.assignedCity && territory.assignedArea
+  );
   const [chefs, setChefs] = useState([]);
   const [societiesList, setSocietiesList] = useState([]);
+  const [adminsList, setAdminsList] = useState([]);
+  const [selectedAdminFilter, setSelectedAdminFilter] = useState(() => {
+    if (typeof window !== "undefined" && isSuperAdminSession()) {
+      const param = new URLSearchParams(window.location.search).get("admin");
+      if (param) return param;
+    }
+    return "mine";
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedCity, setSelectedCity] = useState("all");
@@ -177,40 +205,63 @@ export function ChefManagementPage() {
 
   // Subscribe to live Firestore Chefs and Societies
   useEffect(() => {
-    const unsubChefs = subscribeToChefs((list) => {
-      setChefs(list || []);
-      setLoading(false);
-    });
+    const subOpts = isSuperAdmin ? { includeAllForSuperAdmin: true } : {};
 
-    const unsubSocieties = subscribeToSocieties((socs) => {
-      setSocietiesList(socs || []);
-    });
+    const unsubChefs = subscribeToChefs(
+      (list) => {
+        setChefs(list || []);
+        setLoading(false);
+      },
+      undefined,
+      subOpts
+    );
+
+    const unsubSocieties = subscribeToSocieties(
+      (socs) => {
+        setSocietiesList(socs || []);
+      },
+      undefined,
+      subOpts
+    );
+
+    const unsubAdmins = isSuperAdmin ? subscribeToAdmins((list) => setAdminsList(list || [])) : () => {};
 
     return () => {
       unsubChefs();
       unsubSocieties();
+      unsubAdmins();
     };
-  }, []);
+  }, [isSuperAdmin]);
+
+  const scopedChefs = useMemo(() => {
+    const owner = getCurrentAdminOwner();
+    return chefs.filter((c) => matchesAdminScopeFilter(c, selectedAdminFilter, owner, adminsList));
+  }, [chefs, selectedAdminFilter, adminsList]);
+
+  const scopedSocieties = useMemo(() => {
+    const owner = getCurrentAdminOwner();
+    return societiesList.filter((s) => matchesAdminScopeFilter(s, selectedAdminFilter, owner, adminsList));
+  }, [societiesList, selectedAdminFilter, adminsList]);
 
   // Filter Popover Distinct Options
   const availableCities = useMemo(() => {
-    return Array.from(new Set(societiesList.map((s) => s.city).filter(Boolean)));
-  }, [societiesList]);
+    return Array.from(new Set(scopedSocieties.map((s) => s.city).filter(Boolean)));
+  }, [scopedSocieties]);
 
   const availableAreas = useMemo(() => {
     const relevant = selectedCity === "all"
-      ? societiesList
-      : societiesList.filter((s) => s.city === selectedCity);
+      ? scopedSocieties
+      : scopedSocieties.filter((s) => s.city === selectedCity);
     return Array.from(new Set(relevant.map((s) => s.area).filter(Boolean)));
-  }, [societiesList, selectedCity]);
+  }, [scopedSocieties, selectedCity]);
 
   const availableSocieties = useMemo(() => {
-    return societiesList.filter((s) => {
+    return scopedSocieties.filter((s) => {
       const matchCity = selectedCity === "all" || s.city === selectedCity;
       const matchArea = selectedArea === "all" || s.area === selectedArea;
       return matchCity && matchArea;
     });
-  }, [societiesList, selectedCity, selectedArea]);
+  }, [scopedSocieties, selectedCity, selectedArea]);
 
   // Delivering Society dropdown options derived from societies in the selected City/Area
   // and active deliverable societies of the matching chefs
@@ -218,7 +269,7 @@ export function ChefManagementPage() {
     const societySet = new Set();
 
     // 1. Include societies physically located in the selected City & Area
-    societiesList.forEach((s) => {
+    scopedSocieties.forEach((s) => {
       const matchCity = selectedCity === "all" || String(s.city || "").toLowerCase() === selectedCity.toLowerCase();
       const matchArea = selectedArea === "all" || String(s.area || "").toLowerCase() === selectedArea.toLowerCase();
       if (matchCity && matchArea && s.name) {
@@ -227,8 +278,8 @@ export function ChefManagementPage() {
     });
 
     // 2. Also include any societies matching chefs actively deliver to
-    chefs.forEach((c) => {
-      const baseSoc = societiesList.find(
+    scopedChefs.forEach((c) => {
+      const baseSoc = scopedSocieties.find(
         (s) =>
           (s.name && (c.baseSociety || "").toLowerCase() === s.name.toLowerCase()) ||
           (s.id && c.baseSociety === s.id)
@@ -246,7 +297,7 @@ export function ChefManagementPage() {
         const activeList = Array.isArray(c.activeDeliverableSocieties) ? c.activeDeliverableSocieties : [];
         activeList.forEach((item) => {
           if (!item || typeof item !== "string") return;
-          const matchedSoc = societiesList.find((s) => s.id === item || s.name === item);
+          const matchedSoc = scopedSocieties.find((s) => s.id === item || s.name === item);
           if (matchedSoc && matchedSoc.name) {
             societySet.add(matchedSoc.name);
           } else if (!item.toLowerCase().startsWith("soc_")) {
@@ -257,7 +308,7 @@ export function ChefManagementPage() {
     });
 
     return Array.from(societySet).sort((a, b) => a.localeCompare(b));
-  }, [chefs, societiesList, selectedCity, selectedArea, selectedBaseSociety]);
+  }, [scopedChefs, scopedSocieties, selectedCity, selectedArea, selectedBaseSociety]);
 
   const activeFilterCount =
     (selectedCity !== "all" ? 1 : 0) +
@@ -282,6 +333,16 @@ export function ChefManagementPage() {
   const [previewImage, setPreviewImage] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingPhotoFile, setPendingPhotoFile] = useState(null);
+  const [formErrors, setFormErrors] = useState({});
+
+  const clearFieldError = (...fields) => {
+    setFormErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      fields.forEach((f) => delete next[f]);
+      return next;
+    });
+  };
 
   // Form State for Add / Edit Chef (BRD p. 20)
   const [formData, setFormData] = useState({
@@ -302,28 +363,40 @@ export function ChefManagementPage() {
     defaultPassword: "123456",
   });
 
+  // Societies pool for the Add/Edit modal (strictly owned by the active admin & inside assigned territory)
+  const modalSocietiesPool = useMemo(() => {
+    const owner = getCurrentAdminOwner();
+    if (!owner.isSuperAdmin) {
+      return societiesList.filter((s) => isLocationInAdminTerritory(s.city, s.area, owner));
+    }
+    if (editingChef?.createdByAdminId) {
+      return societiesList.filter((s) => s.createdByAdminId === editingChef.createdByAdminId);
+    }
+    return societiesList.filter((s) => isRecordOwnedByCurrentAdmin(s, owner));
+  }, [societiesList, editingChef]);
+
   // Delivery Societies Allocation Filters
   const [assignFilterCity, setAssignFilterCity] = useState("all");
   const [assignFilterArea, setAssignFilterArea] = useState("all");
 
   const assignAvailableCities = useMemo(() => {
-    return Array.from(new Set(societiesList.map((s) => s.city).filter(Boolean))).sort();
-  }, [societiesList]);
+    return Array.from(new Set(modalSocietiesPool.map((s) => s.city).filter(Boolean))).sort();
+  }, [modalSocietiesPool]);
 
   const assignAvailableAreas = useMemo(() => {
     const list = assignFilterCity === "all"
-      ? societiesList
-      : societiesList.filter((s) => (s.city || "").toLowerCase() === assignFilterCity.toLowerCase());
+      ? modalSocietiesPool
+      : modalSocietiesPool.filter((s) => (s.city || "").toLowerCase() === assignFilterCity.toLowerCase());
     return Array.from(new Set(list.map((s) => s.area).filter(Boolean))).sort();
-  }, [societiesList, assignFilterCity]);
+  }, [modalSocietiesPool, assignFilterCity]);
 
   const filteredAssignableSocieties = useMemo(() => {
-    return societiesList.filter((s) => {
+    return modalSocietiesPool.filter((s) => {
       const matchCity = assignFilterCity === "all" || (s.city || "").toLowerCase() === assignFilterCity.toLowerCase();
       const matchArea = assignFilterArea === "all" || (s.area || "").toLowerCase() === assignFilterArea.toLowerCase();
       return matchCity && matchArea;
     });
-  }, [societiesList, assignFilterCity, assignFilterArea]);
+  }, [modalSocietiesPool, assignFilterCity, assignFilterArea]);
 
   // Sort assignable societies so that already allocated societies and base society appear first
   const sortedAssignableSocieties = useMemo(() => {
@@ -342,36 +415,36 @@ export function ChefManagementPage() {
     });
   }, [filteredAssignableSocieties, formData.assignedSocieties, formData.baseSociety]);
 
-  // Modal Form Location Options (cascading) - strictly from societies present in database
+  // Modal Form Location Options (cascading) - strictly from owner's societies
   const formAvailableCities = useMemo(() => {
     return Array.from(
-      new Set(societiesList.map((s) => toTitleCase(s.city?.trim())).filter(Boolean))
+      new Set(modalSocietiesPool.map((s) => toTitleCase(s.city?.trim())).filter(Boolean))
     ).sort();
-  }, [societiesList]);
+  }, [modalSocietiesPool]);
 
   const formAvailableAreas = useMemo(() => {
     const list = formData.city
-      ? societiesList.filter((s) => (s.city || "").toLowerCase() === (formData.city || "").toLowerCase())
-      : societiesList;
+      ? modalSocietiesPool.filter((s) => (s.city || "").toLowerCase() === (formData.city || "").toLowerCase())
+      : modalSocietiesPool;
     return Array.from(new Set(list.map((s) => toTitleCase(s.area)).filter(Boolean)));
-  }, [societiesList, formData.city]);
+  }, [modalSocietiesPool, formData.city]);
 
   const formAvailableSocieties = useMemo(() => {
-    return societiesList.filter((s) => {
+    return modalSocietiesPool.filter((s) => {
       const matchCity = !formData.city || (s.city || "").toLowerCase() === (formData.city || "").toLowerCase();
       const matchArea = !formData.area || (s.area || "").toLowerCase() === (formData.area || "").toLowerCase();
       return matchCity && matchArea;
     });
-  }, [societiesList, formData.city, formData.area]);
+  }, [modalSocietiesPool, formData.city, formData.area]);
 
   // Selected base society object from store
   const currentBaseSocietyObj = useMemo(() => {
-    return societiesList.find(
+    return modalSocietiesPool.find(
       (s) =>
         (s.name || "").toLowerCase() === (formData.baseSociety || "").toLowerCase() ||
         (s.id || "").toLowerCase() === (formData.baseSociety || "").toLowerCase()
     );
-  }, [societiesList, formData.baseSociety]);
+  }, [modalSocietiesPool, formData.baseSociety]);
 
   // Helper to extract clean wing letter/name without 'Wing' prefix
   const cleanWingTag = (wing) => {
@@ -421,6 +494,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormCityChange = (newCity) => {
+    clearFieldError("city", "area", "baseSociety", "wing", "floor", "address", "assignedSocieties");
     setFormData((prev) => ({
       ...prev,
       city: newCity,
@@ -434,6 +508,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormAreaChange = (newArea) => {
+    clearFieldError("area", "baseSociety", "wing", "floor", "address", "assignedSocieties");
     setFormData((prev) => ({
       ...prev,
       area: newArea,
@@ -446,6 +521,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormSocietyChange = (newSoc) => {
+    clearFieldError("baseSociety", "wing", "floor", "address", "assignedSocieties");
     const found = societiesList.find((s) => s.name === newSoc || s.id === newSoc);
     const city = found?.city || formData.city;
     const area = found?.area || formData.area;
@@ -474,6 +550,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormFlatChange = (flatNumber) => {
+    clearFieldError("flatNumber", "address");
     const cleanNumber = flatNumber.replace(/\D/g, "");
     setFormData((prev) => ({
       ...prev,
@@ -483,6 +560,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormFloorChange = (floor) => {
+    clearFieldError("floor", "address");
     setFormData((prev) => ({
       ...prev,
       floor: String(floor),
@@ -491,6 +569,7 @@ export function ChefManagementPage() {
   };
 
   const handleFormWingChange = (wing) => {
+    clearFieldError("wing", "floor", "address");
     const clean = cleanWingTag(wing);
     const formattedWing = clean ? `Wing ${clean}` : "";
     const selectedWing = availableWingsForSociety.find(
@@ -579,6 +658,7 @@ export function ChefManagementPage() {
       setPendingPhotoFile(file);
       const compressedDataUrl = await compressImage(file);
       setFormData((prev) => ({ ...prev, photoUrl: compressedDataUrl }));
+      clearFieldError("photoUrl");
       toast.success("Photo attached successfully!");
     } catch (err) {
       console.error("Error processing photo:", err);
@@ -613,7 +693,12 @@ export function ChefManagementPage() {
     setIsAddModalOpen(false);
     setEditingChef(null);
     setPendingPhotoFile(null);
-    setFormData({ ...initialChefFormData });
+    setFormErrors({});
+    setFormData({
+      ...initialChefFormData,
+      city: isTerritoryLocked ? toTitleCase(territory.assignedCity) : "",
+      area: isTerritoryLocked ? toTitleCase(territory.assignedArea) : "",
+    });
     setAssignFilterCity("all");
     setAssignFilterArea("all");
   };
@@ -621,9 +706,12 @@ export function ChefManagementPage() {
   const handleOpenAddModal = () => {
     setEditingChef(null);
     setPendingPhotoFile(null);
+    setFormErrors({});
     setFormData({
       ...initialChefFormData,
       role: activeRoleTab,
+      city: isTerritoryLocked ? toTitleCase(territory.assignedCity) : "",
+      area: isTerritoryLocked ? toTitleCase(territory.assignedArea) : "",
     });
     setAssignFilterCity("all");
     setAssignFilterArea("all");
@@ -633,6 +721,7 @@ export function ChefManagementPage() {
   const handleOpenEditModal = (chef) => {
     setEditingChef(chef);
     setPendingPhotoFile(null);
+    setFormErrors({});
     const foundSoc = societiesList.find(
       (s) => s.name === chef.baseSociety || s.id === chef.baseSociety
     );
@@ -651,9 +740,9 @@ export function ChefManagementPage() {
       role: chef.role || "chef",
       fullName: toTitleCase(chef.fullName || chef.name || ""),
       email: chef.email || "",
-      mobileNumber: chef.mobileNumber || "",
+      mobileNumber: sanitizeMobileInput(chef.mobileNumber || "") || chef.mobileNumber || "",
       photoUrl: chef.photoUrl || "",
-      idCardNumber: chef.idCardNumber || chef.aadharNumber || "",
+      idCardNumber: formatAadharInput(chef.idCardNumber || chef.aadharNumber || ""),
       city: chefCity,
       area: chefArea,
       baseSociety: chefBaseSoc,
@@ -673,6 +762,7 @@ export function ChefManagementPage() {
   };
 
   const handleToggleSocietyAssignment = (societyName) => {
+    clearFieldError("assignedSocieties");
     setFormData((prev) => {
       const exists = prev.assignedSocieties.includes(societyName);
       if (exists) {
@@ -834,31 +924,34 @@ export function ChefManagementPage() {
   const handleSaveChef = async (e) => {
     e.preventDefault();
 
-    const isSeller = isSellerRole(formData.role);
-    const chefName = String(formData.fullName || "").trim();
-    const chefMob = String(formData.mobileNumber || "").trim();
+    const validation = validateChefForm(formData, {
+      editingChef,
+      existingUsers: chefs,
+    });
 
-    if (!chefName || !chefMob) {
-      toast.error(`Please fill in ${isSeller ? "Seller" : "Chef"} Full Name and Mobile Number.`);
+    if (!validation.isValid) {
+      setFormErrors(validation.errors);
+      const firstError = Object.values(validation.errors)[0];
+      toast.error(firstError || "Please fix the highlighted form errors.");
       return;
     }
 
-    if (!editingChef && (!formData.photoUrl || !formData.photoUrl.trim())) {
-      toast.error(`${isSeller ? "Seller" : "Chef"} photograph is mandatory for registration. Please upload a photo.`);
+    setFormErrors({});
+    const isSeller = validation.normalized.role === "seller";
+    if (
+      isTerritoryLocked &&
+      !isLocationInAdminTerritory(validation.normalized.city, validation.normalized.area)
+    ) {
+      toast.error(
+        `You are only allowed to manage users in ${toTitleCase(territory.assignedArea)}, ${toTitleCase(territory.assignedCity)}.`
+      );
       return;
     }
-
-    if (!formData.baseSociety) {
-      toast.error(`Please select a Base ${isSeller ? "Operating" : "Residence"} Society.`);
-      return;
-    }
-
-    const flatNumber = String(formData.flatNumber || "1").trim();
-    const floor = String(formData.floor || "1").trim();
-    const wing = String(formData.wing || (availableWingsForSociety[0]?.name || "A")).trim();
-    const assignedSocieties = formData.assignedSocieties && formData.assignedSocieties.length > 0
-      ? formData.assignedSocieties
-      : (formData.baseSociety ? [formData.baseSociety] : []);
+    const chefMob = validation.normalized.mobileNumber;
+    const flatNumber = validation.normalized.flatNumber;
+    const floor = validation.normalized.floor;
+    const wing = String(validation.normalized.wing || (availableWingsForSociety[0]?.name || "A")).trim();
+    const assignedSocieties = validation.normalized.assignedSocieties;
 
     const isDeactivated = Boolean(formData.isDeactivatedByAdmin);
     const isActive = isDeactivated ? false : Boolean(formData.isActive);
@@ -870,16 +963,19 @@ export function ChefManagementPage() {
       // When deactivated by admin, isActive MUST be false!
       isActive: isActive,
       status: isDeactivated ? "disabled" : "enabled",
-      fullName: toTitleCase(chefName),
-      city: toTitleCase(formData.city),
-      area: toTitleCase(formData.area),
-      baseSociety: toTitleCase(formData.baseSociety),
+      fullName: validation.normalized.fullName,
+      email: validation.normalized.email,
+      mobileNumber: chefMob,
+      city: validation.normalized.city,
+      area: validation.normalized.area,
+      baseSociety: validation.normalized.baseSociety,
       flatNumber,
       floor,
       wing,
+      address: validation.normalized.address,
       street: toTitleCase(formData.street || ""),
-      idCardNumber: (formData.idCardNumber || "").trim(),
-      aadharNumber: (formData.idCardNumber || "").trim(),
+      idCardNumber: validation.normalized.aadharDigits,
+      aadharNumber: validation.normalized.aadharDigits,
       assignedSocieties,
     };
 
@@ -1045,7 +1141,7 @@ export function ChefManagementPage() {
   };
 
   const filteredChefs = useMemo(() => {
-    return chefs.map((c) => ({
+    return scopedChefs.map((c) => ({
       ...c,
       fullName: toTitleCase(c.fullName || c.name || (isSellerRole(c.role) ? "Seller" : "Chef")),
       baseSociety: toTitleCase(c.baseSociety || ""),
@@ -1139,7 +1235,7 @@ export function ChefManagementPage() {
 
       return matchesSearch && matchesStatus && matchesCity && matchesArea && matchesBaseSociety && matchesDeliveringSociety;
     });
-  }, [chefs, activeRoleTab, searchQuery, statusFilter, selectedCity, selectedArea, selectedBaseSociety, selectedDeliveringSociety, societiesList]);
+  }, [scopedChefs, activeRoleTab, searchQuery, statusFilter, selectedCity, selectedArea, selectedBaseSociety, selectedDeliveringSociety, scopedSocieties]);
 
   // Pagination (10 rows per page)
   const totalChefs = filteredChefs.length;
@@ -1147,7 +1243,7 @@ export function ChefManagementPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, selectedCity, selectedArea, selectedBaseSociety, selectedDeliveringSociety]);
+  }, [searchQuery, statusFilter, selectedCity, selectedArea, selectedBaseSociety, selectedDeliveringSociety, selectedAdminFilter]);
 
   const paginatedChefs = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -1185,7 +1281,7 @@ export function ChefManagementPage() {
             variant={activeRoleTab === "chef" ? "default" : "secondary"}
             className="text-xs px-2 py-0.5"
           >
-            {chefs.filter((c) => !isSellerRole(c.role)).length}
+            {scopedChefs.filter((c) => !isSellerRole(c.role)).length}
           </Badge>
         </button>
         <button
@@ -1206,7 +1302,7 @@ export function ChefManagementPage() {
             variant={activeRoleTab === "marketplace" ? "default" : "secondary"}
             className="text-xs px-2 py-0.5"
           >
-            {chefs.filter((c) => isSellerRole(c.role)).length}
+            {scopedChefs.filter((c) => isSellerRole(c.role)).length}
           </Badge>
         </button>
       </div>
@@ -1235,8 +1331,38 @@ export function ChefManagementPage() {
             )}
           </div>
 
-          {/* Action Buttons: Filter Popover + Export Excel */}
-          <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0 justify-end">
+          {/* Action Buttons: Admin Owner Scope (Super Admin Only) + Filter Popover + Export Excel */}
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0 justify-end">
+            {isSuperAdmin && (
+              <div className="w-48">
+                <Select
+                  value={selectedAdminFilter}
+                  onValueChange={(val) => {
+                    setSelectedAdminFilter(val);
+                    setSelectedCity("all");
+                    setSelectedArea("all");
+                    setSelectedBaseSociety("all");
+                    setSelectedDeliveringSociety("all");
+                  }}
+                >
+                  <SelectTrigger className="h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold">
+                    <SelectValue placeholder="My Data" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="mine">My Data (Super Admin)</SelectItem>
+                    <SelectItem value="all">All Admins (Combined)</SelectItem>
+                    {adminsList
+                      .filter((a) => a.role !== "super-admin")
+                      .map((adm) => (
+                        <SelectItem key={adm.uid || adm.id} value={adm.uid || adm.id}>
+                          Admin: {adm.name || adm.email}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             {/* Laundrysta-style Filter Popover */}
             <Popover open={isFilterOpen} onOpenChange={setIsFilterOpen}>
               <PopoverTrigger asChild>
@@ -1528,6 +1654,11 @@ export function ChefManagementPage() {
                           <MapPin className="size-3 shrink-0" />
                           <span className="truncate max-w-[170px]">{toTitleCase(chef.baseSociety) || "No base society"}</span>
                         </div>
+                        {isSuperAdmin && selectedAdminFilter !== "mine" && (
+                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 mt-1 bg-primary/5 text-primary border-primary/25 font-semibold">
+                            By: {getRecordOwnerName(chef, adminsList)}
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </TableCell>
@@ -1688,7 +1819,7 @@ export function ChefManagementPage() {
             </div>
           </DialogHeader>
 
-          <form onSubmit={handleSaveChef} className="space-y-4 py-2">
+          <form onSubmit={handleSaveChef} noValidate className="space-y-4 py-2">
             {/* User Role Selection */}
             <div className="space-y-1.5 p-3 rounded-xl bg-muted/40 border border-border">
               <Label htmlFor="userRole" className="text-xs font-bold text-foreground">
@@ -1718,11 +1849,19 @@ export function ChefManagementPage() {
                   id="chefName"
                   placeholder="e.g. Sunita Patil"
                   value={formData.fullName}
-                  onChange={(e) => setFormData({ ...formData, fullName: toTitleCase(e.target.value) })}
+                  onChange={(e) => {
+                    clearFieldError("fullName");
+                    setFormData({ ...formData, fullName: toTitleCase(e.target.value) });
+                  }}
                   onBlur={() => setFormData((prev) => ({ ...prev, fullName: toTitleCase(prev.fullName.trim()) }))}
+                  maxLength={60}
                   required
                   autoComplete="off"
+                  className={formErrors.fullName ? "border-destructive focus-visible:ring-destructive" : ""}
                 />
+                {formErrors.fullName && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.fullName}</p>
+                )}
                 {editingChef && (
                   <div className="flex items-center gap-2 pt-0.5">
                     {formData.isActive ? (
@@ -1752,29 +1891,56 @@ export function ChefManagementPage() {
                   type="email"
                   placeholder="sunita.patil@example.com"
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  onChange={(e) => {
+                    clearFieldError("email");
+                    setFormData({ ...formData, email: e.target.value });
+                  }}
+                  className={formErrors.email ? "border-destructive focus-visible:ring-destructive" : ""}
                 />
+                {formErrors.email && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.email}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="chefMobile">Mobile Number (Login ID) *</Label>
                 <Input
                   id="chefMobile"
-                  placeholder="98765 43210"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="10-digit mobile (e.g. 9876543210)"
                   value={formData.mobileNumber}
-                  onChange={(e) => setFormData({ ...formData, mobileNumber: e.target.value })}
+                  onChange={(e) => {
+                    clearFieldError("mobileNumber");
+                    setFormData({ ...formData, mobileNumber: sanitizeMobileInput(e.target.value) });
+                  }}
                   required
+                  className={formErrors.mobileNumber ? "border-destructive focus-visible:ring-destructive" : ""}
                 />
+                {formErrors.mobileNumber && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.mobileNumber}</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="chefIdCard">Aadhar Card Number</Label>
+                <Label htmlFor="chefIdCard">Aadhar Card Number (12 Digits)</Label>
                 <Input
                   id="chefIdCard"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={14}
                   placeholder="e.g. 1234 5678 9012"
                   value={formData.idCardNumber}
-                  onChange={(e) => setFormData({ ...formData, idCardNumber: e.target.value })}
+                  onChange={(e) => {
+                    clearFieldError("idCardNumber");
+                    setFormData({ ...formData, idCardNumber: formatAadharInput(e.target.value) });
+                  }}
+                  className={formErrors.idCardNumber ? "border-destructive focus-visible:ring-destructive" : ""}
                 />
+                {formErrors.idCardNumber && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.idCardNumber}</p>
+                )}
               </div>
             </div>
 
@@ -1790,7 +1956,9 @@ export function ChefManagementPage() {
               </div>
               <div
                 className={`flex items-center gap-3 p-3 rounded-xl border transition-colors ${
-                  !formData.photoUrl
+                  formErrors.photoUrl
+                    ? "bg-destructive/5 border-destructive"
+                    : !formData.photoUrl
                     ? "bg-amber-500/5 border-amber-500/30"
                     : "bg-muted/40 border-border"
                 }`}
@@ -1876,6 +2044,9 @@ export function ChefManagementPage() {
                   </p>
                 </div>
               </div>
+              {formErrors.photoUrl && (
+                <p className="text-[11px] font-medium text-destructive">{formErrors.photoUrl}</p>
+              )}
             </div>
 
             {/* Location & Complete Address Hierarchy (Laundrysta Style) */}
@@ -1891,15 +2062,23 @@ export function ChefManagementPage() {
               {/* City & Area Cascading Dropdowns */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs font-semibold">City *</Label>
+                  <Label className="text-xs font-semibold">
+                    City * {isTerritoryLocked ? "(Locked)" : ""}
+                  </Label>
                   <Select
                     value={formData.city || ""}
-                    onValueChange={(val) => handleFormCityChange(val)}
+                    onValueChange={(val) => !isTerritoryLocked && handleFormCityChange(val)}
+                    disabled={isTerritoryLocked}
                   >
-                    <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold">
+                    <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-75 disabled:cursor-not-allowed ${formErrors.city ? "border-destructive" : "border-input"}`}>
                       <SelectValue placeholder="Select City" />
                     </SelectTrigger>
                     <SelectContent>
+                      {isTerritoryLocked && territory.assignedCity && !formAvailableCities.includes(toTitleCase(territory.assignedCity)) && (
+                        <SelectItem value={toTitleCase(territory.assignedCity)}>
+                          {toTitleCase(territory.assignedCity)}
+                        </SelectItem>
+                      )}
                       {formAvailableCities.map((ct, idx) => (
                         <SelectItem key={`opt-city-${ct}-${idx}`} value={ct}>
                           {toTitleCase(ct)}
@@ -1907,19 +2086,29 @@ export function ChefManagementPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {formErrors.city && (
+                    <p className="text-[11px] font-medium text-destructive">{formErrors.city}</p>
+                  )}
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-xs font-semibold">Area *</Label>
+                  <Label className="text-xs font-semibold">
+                    Area * {isTerritoryLocked ? "(Locked)" : ""}
+                  </Label>
                   <Select
                     value={formData.area || ""}
-                    onValueChange={(val) => handleFormAreaChange(val)}
-                    disabled={!formData.city}
+                    onValueChange={(val) => !isTerritoryLocked && handleFormAreaChange(val)}
+                    disabled={isTerritoryLocked || !formData.city}
                   >
-                    <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
+                    <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-75 disabled:cursor-not-allowed ${formErrors.area ? "border-destructive" : "border-input"}`}>
                       <SelectValue placeholder={formData.city ? "Select Area" : "Select City First"} />
                     </SelectTrigger>
                     <SelectContent>
+                      {isTerritoryLocked && territory.assignedArea && !formAvailableAreas.includes(toTitleCase(territory.assignedArea)) && (
+                        <SelectItem value={toTitleCase(territory.assignedArea)}>
+                          {toTitleCase(territory.assignedArea)}
+                        </SelectItem>
+                      )}
                       {formAvailableAreas.map((ar, idx) => (
                         <SelectItem key={`opt-area-${ar}-${idx}`} value={ar}>
                           {toTitleCase(ar)}
@@ -1927,6 +2116,9 @@ export function ChefManagementPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {formErrors.area && (
+                    <p className="text-[11px] font-medium text-destructive">{formErrors.area}</p>
+                  )}
                 </div>
               </div>
 
@@ -1941,7 +2133,7 @@ export function ChefManagementPage() {
                     onValueChange={(val) => handleFormSocietyChange(val)}
                     disabled={!formData.area}
                   >
-                    <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
+                    <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.baseSociety ? "border-destructive" : "border-input"}`}>
                       <SelectValue placeholder={formData.area ? `Select Base ${isSellerRole(formData.role) ? "Operating" : "Residence"} Society` : "Select Area First"} />
                     </SelectTrigger>
                     <SelectContent>
@@ -1952,6 +2144,9 @@ export function ChefManagementPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {formErrors.baseSociety && (
+                    <p className="text-[11px] font-medium text-destructive">{formErrors.baseSociety}</p>
+                  )}
                 </div>
 
                 {/* Flat Number | Floor | Wing/Building Fields */}
@@ -1965,7 +2160,7 @@ export function ChefManagementPage() {
                       onValueChange={(val) => handleFormWingChange(val)}
                       disabled={!formData.baseSociety}
                     >
-                      <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
+                      <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.wing ? "border-destructive" : "border-input"}`}>
                         <SelectValue placeholder="Select Wing" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1976,6 +2171,9 @@ export function ChefManagementPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    {formErrors.wing && (
+                      <p className="text-[11px] font-medium text-destructive">{formErrors.wing}</p>
+                    )}
                   </div>
 
                   {/* 2. Floor : Dropdown dynamically loaded for the selected society & wing */}
@@ -1986,7 +2184,7 @@ export function ChefManagementPage() {
                       onValueChange={(val) => handleFormFloorChange(val)}
                       disabled={!formData.baseSociety}
                     >
-                      <SelectTrigger className="w-full h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
+                      <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.floor ? "border-destructive" : "border-input"}`}>
                         <SelectValue placeholder="Select Floor" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1997,6 +2195,9 @@ export function ChefManagementPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    {formErrors.floor && (
+                      <p className="text-[11px] font-medium text-destructive">{formErrors.floor}</p>
+                    )}
                   </div>
 
                   {/* 3. Flat Number : Text box accepting number */}
@@ -2004,12 +2205,16 @@ export function ChefManagementPage() {
                     <Label className="text-xs font-semibold">Flat Number *</Label>
                     <Input
                       type="number"
+                      min={1}
                       placeholder="e.g. 402"
                       value={formData.flatNumber || ""}
                       onChange={(e) => handleFormFlatChange(e.target.value)}
-                      className="h-10 text-xs font-semibold"
+                      className={`h-10 text-xs font-semibold ${formErrors.flatNumber ? "border-destructive focus-visible:ring-destructive" : ""}`}
                       required
                     />
+                    {formErrors.flatNumber && (
+                      <p className="text-[11px] font-medium text-destructive">{formErrors.flatNumber}</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2017,21 +2222,27 @@ export function ChefManagementPage() {
               {/* Formatted Complete Address Preview */}
               <div className="space-y-1 pt-1">
                 <Label htmlFor="chefAddress" className="text-xs text-muted-foreground font-semibold">
-                  Complete Address (Auto-Formatted)
+                  Complete Address (Auto-Formatted) *
                 </Label>
                 <Input
                   id="chefAddress"
                   placeholder="e.g. Flat 101, Floor 1, Wing A, Pearl, Vishrambag, Sangli"
                   value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  className="text-xs bg-muted/50 font-medium"
+                  onChange={(e) => {
+                    clearFieldError("address");
+                    setFormData({ ...formData, address: e.target.value });
+                  }}
+                  className={`text-xs bg-muted/50 font-medium ${formErrors.address ? "border-destructive focus-visible:ring-destructive" : ""}`}
                   required
                 />
+                {formErrors.address && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.address}</p>
+                )}
               </div>
             </div>
 
             {/* Allocate Delivery Societies with City & Area Filter Suggestions */}
-            <div className="space-y-2.5 p-3.5 rounded-xl bg-muted/40 border border-border">
+            <div className={`space-y-2.5 p-3.5 rounded-xl bg-muted/40 border ${formErrors.assignedSocieties ? "border-destructive" : "border-border"}`}>
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Allocate Delivery Societies *
@@ -2043,6 +2254,9 @@ export function ChefManagementPage() {
               <p className="text-xs text-muted-foreground">
                 Filter by City & Area below to select societies where this {isSellerRole(formData.role) ? "marketplace seller" : "cook"} is approved to deliver.
               </p>
+              {formErrors.assignedSocieties && (
+                <p className="text-[11px] font-medium text-destructive">{formErrors.assignedSocieties}</p>
+              )}
 
               {/* Quick Glance: Currently Allocated Societies at the top */}
               {formData.assignedSocieties.length > 0 && (
@@ -2316,14 +2530,22 @@ export function ChefManagementPage() {
                       <Label className="text-xs">{editingChef ? "Reset / Update Password" : "Default Password *"}</Label>
                       <Input
                         value={formData.defaultPassword}
-                        onChange={(e) => setFormData({ ...formData, defaultPassword: e.target.value })}
-                        className="text-xs font-mono"
+                        onChange={(e) => {
+                          clearFieldError("defaultPassword");
+                          setFormData({ ...formData, defaultPassword: e.target.value });
+                        }}
+                        maxLength={32}
+                        className={`text-xs font-mono ${formErrors.defaultPassword ? "border-destructive focus-visible:ring-destructive" : ""}`}
                         placeholder="Min 6 characters"
                         required={!editingChef}
                       />
-                      <span className="text-[10px] text-muted-foreground block">
-                        {isSellerRole(formData.role) ? "Seller" : "Chef"} enters this in the mobile app.
-                      </span>
+                      {formErrors.defaultPassword ? (
+                        <p className="text-[11px] font-medium text-destructive">{formErrors.defaultPassword}</p>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground block">
+                          {isSellerRole(formData.role) ? "Seller" : "Chef"} enters this in the mobile app (6–32 chars).
+                        </span>
+                      )}
                     </div>
                   </div>
 

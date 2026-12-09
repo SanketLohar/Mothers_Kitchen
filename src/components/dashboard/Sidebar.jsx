@@ -16,8 +16,9 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { isFirebaseConfigured, auth } from "@/lib/firebase";
 import { signOut } from "firebase/auth";
+import { getCurrentAdminSession, clearAdminSession, isSuperAdminSession } from "@/lib/adminSession";
 
-const navItems = [
+const baseNavItems = [
   { to: "/super-admin", label: "Dashboard", icon: LayoutDashboard },
   { to: "/super-admin/society", label: "Society Management", icon: Building2 },
   { to: "/super-admin/chefs", label: "User Management", icon: Users },
@@ -27,10 +28,29 @@ const navItems = [
   { to: "/super-admin/marketing", label: "Marketing", icon: Megaphone },
 ];
 
-export function Sidebar({ className }) {
+export function Sidebar({ className, session: propSession }) {
   const routerState = useRouterState();
   const currentPath = routerState.location.pathname;
   const navigate = useNavigate();
+
+  const activeSession = propSession || getCurrentAdminSession();
+  const isSuper = isSuperAdminSession(activeSession);
+  const navItems = isSuper
+    ? [
+        ...baseNavItems,
+        { to: "/super-admin/admins", label: "Admin Management", icon: ShieldCheck },
+      ]
+    : baseNavItems;
+
+  const displayName = activeSession?.name || (isSuper ? "Super Admin" : "Admin");
+  const displayEmail = activeSession?.email || (isSuper ? "admin@motherskitchen.com" : "admin");
+  const initials = displayName
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "AD";
 
   const handleLogout = async () => {
     if (isFirebaseConfigured && auth) {
@@ -40,7 +60,7 @@ export function Sidebar({ className }) {
         console.error("Sign-out error:", err);
       }
     }
-    localStorage.removeItem("mk_admin_session");
+    clearAdminSession();
     toast.success("Logged out successfully");
     navigate({ to: "/login" });
   };
@@ -63,7 +83,11 @@ export function Sidebar({ className }) {
               Mother's Kitchen
             </span>
             <span className="text-[11px] font-bold text-primary tracking-wide mt-1">
-              Super Admin Portal
+              {isSuper
+                ? "Super Admin Portal"
+                : activeSession?.assignedArea && activeSession?.assignedCity
+                ? `${activeSession.assignedArea}, ${activeSession.assignedCity}`
+                : "Admin Portal"}
             </span>
           </div>
         </div>
@@ -122,11 +146,11 @@ export function Sidebar({ className }) {
         <div className="flex items-center justify-between p-2 rounded-xl bg-muted/50 border border-border/60">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="size-8 rounded-lg bg-primary text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-              SA
+              {initials}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-foreground truncate">Super Admin</p>
-              <p className="text-[10px] text-muted-foreground truncate">admin@motherskitchen</p>
+              <p className="text-xs font-bold text-foreground truncate">{displayName}</p>
+              <p className="text-[10px] text-muted-foreground truncate">{displayEmail}</p>
             </div>
           </div>
           <button

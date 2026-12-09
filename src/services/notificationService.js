@@ -8,6 +8,7 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import { toTitleCase } from "@/lib/utils";
+import { getCurrentAdminOwner, isRecordOwnedByCurrentAdmin } from "@/lib/adminSession";
 
 const NOTIFICATIONS_COLLECTION = "admin_notifications";
 const READ_IDS_KEY = "mk_admin_read_notification_ids";
@@ -59,15 +60,23 @@ export function isWithinTwoDays(date) {
 /**
  * Creates an explicit persistent admin notification in Firestore.
  */
-export async function createAdminNotification({ title, description, type = "system", link = "/super-admin" }) {
+export async function createAdminNotification({
+  title,
+  description,
+  type = "system",
+  link = "/super-admin",
+  targetAdminId = "",
+}) {
   if (!isFirebaseConfigured || !db) return null;
   try {
+    const owner = getCurrentAdminOwner();
     const colRef = collection(db, NOTIFICATIONS_COLLECTION);
     const docRef = await addDoc(colRef, {
       title,
       description,
       type,
       link,
+      targetAdminId: targetAdminId || owner.uid || "",
       createdAt: serverTimestamp(),
       read: false,
     });
@@ -101,6 +110,7 @@ export function subscribeToAdminNotifications(callback) {
   let societiesList = [];
 
   const updateSubscribers = () => {
+    const owner = getCurrentAdminOwner();
     const readIds = getStoredIdSet(READ_IDS_KEY);
     const dismissedIds = getStoredIdSet(DISMISSED_IDS_KEY);
     const combined = [];
@@ -109,6 +119,12 @@ export function subscribeToAdminNotifications(callback) {
     explicitNotifs.forEach((docSnap) => {
       const data = docSnap.data();
       if (data.type === "order") return;
+
+      if (data.targetAdminId) {
+        if (data.targetAdminId !== owner.uid) return;
+      } else if (!owner.isSuperAdmin) {
+        return;
+      }
 
       const date = parseTimestamp(data.createdAt);
       if (!date || !isWithinTwoDays(date)) return;
@@ -127,8 +143,10 @@ export function subscribeToAdminNotifications(callback) {
       });
     });
 
-    // 2. Real Chefs (only newly registered within the last 2 days)
-    chefsList.forEach((chef) => {
+    // 2. Real Chefs (only owned by current admin & newly registered within the last 2 days)
+    chefsList
+      .filter((chef) => isRecordOwnedByCurrentAdmin(chef, owner))
+      .forEach((chef) => {
       const regDate = parseTimestamp(chef.createdAt);
       if (regDate && isWithinTwoDays(regDate)) {
         const regId = `chef_reg_${chef.id}`;
@@ -173,8 +191,10 @@ export function subscribeToAdminNotifications(callback) {
       }
     });
 
-    // 4. Real Societies (strictly at registration time, only within last 2 days — NO duplicate loops)
-    societiesList.forEach((soc) => {
+    // 3. Real Societies (owned by current admin, strictly at registration time within last 2 days)
+    societiesList
+      .filter((soc) => isRecordOwnedByCurrentAdmin(soc, owner))
+      .forEach((soc) => {
       // Must have an explicit createdAt within 2 days to count as a new registration
       const regDate = parseTimestamp(soc.createdAt);
       if (!regDate || !isWithinTwoDays(regDate)) return;

@@ -69,6 +69,7 @@ import { toast } from "sonner";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { exportToExcel } from "@/lib/excel-export";
 import { toTitleCase } from "@/lib/utils";
+import { validateSocietyForm } from "@/lib/validation";
 import {
   subscribeToSocieties,
   createSociety,
@@ -81,17 +82,41 @@ import {
   subscribeToChefs,
   syncExistingChefsToSocieties,
 } from "@/services/chefService";
-import { subscribeToCustomers } from "@/services/customerService";
+import {
+  subscribeToCustomers,
+} from "@/services/customerService";
 import { createAdminNotification } from "@/services/notificationService";
+import { subscribeToAdmins } from "@/services/adminService";
+import {
+  isSuperAdminSession,
+  getCurrentAdminOwner,
+  getAdminAssignedTerritory,
+  isLocationInAdminTerritory,
+  matchesAdminScopeFilter,
+  getRecordOwnerName,
+} from "@/lib/adminSession";
 
 export const Route = createFileRoute("/super-admin/society")({
   component: SocietyManagementPage,
 });
 
 export function SocietyManagementPage() {
+  const isSuperAdmin = isSuperAdminSession();
+  const territory = getAdminAssignedTerritory();
+  const isTerritoryLocked = Boolean(
+    territory.isRestricted && territory.assignedCity && territory.assignedArea
+  );
   const [societies, setSocieties] = useState([]);
   const [chefs, setChefs] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [adminsList, setAdminsList] = useState([]);
+  const [selectedAdminFilter, setSelectedAdminFilter] = useState(() => {
+    if (typeof window !== "undefined" && isSuperAdminSession()) {
+      const param = new URLSearchParams(window.location.search).get("admin");
+      if (param) return param;
+    }
+    return "mine";
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCity, setSelectedCity] = useState("all");
   const [selectedArea, setSelectedArea] = useState("all");
@@ -104,31 +129,54 @@ export function SocietyManagementPage() {
     // Backfill any existing registered chefs (e.g. Sam, CHEF_001) into society subcollections
     syncExistingChefsToSocieties();
 
-    const unsubSocieties = subscribeToSocieties((list) => {
-      setSocieties(list || []);
-      setLoading(false);
-    });
+    const subOpts = isSuperAdmin ? { includeAllForSuperAdmin: true } : {};
 
-    const unsubChefs = subscribeToChefs((list) => {
-      setChefs(list || []);
-    });
+    const unsubSocieties = subscribeToSocieties(
+      (list) => {
+        setSocieties(list || []);
+        setLoading(false);
+      },
+      undefined,
+      subOpts
+    );
+
+    const unsubChefs = subscribeToChefs(
+      (list) => {
+        setChefs(list || []);
+      },
+      undefined,
+      subOpts
+    );
 
     const unsubCustomers = subscribeToCustomers((list) => {
       setCustomers(list || []);
     });
 
+    const unsubAdmins = isSuperAdmin ? subscribeToAdmins((list) => setAdminsList(list || [])) : () => {};
+
     return () => {
       unsubSocieties();
       unsubChefs();
       unsubCustomers();
+      unsubAdmins();
     };
-  }, []);
+  }, [isSuperAdmin]);
+
+  const scopedSocieties = useMemo(() => {
+    const owner = getCurrentAdminOwner();
+    return societies.filter((s) => matchesAdminScopeFilter(s, selectedAdminFilter, owner, adminsList));
+  }, [societies, selectedAdminFilter, adminsList]);
+
+  const scopedChefs = useMemo(() => {
+    const owner = getCurrentAdminOwner();
+    return chefs.filter((c) => matchesAdminScopeFilter(c, selectedAdminFilter, owner, adminsList));
+  }, [chefs, selectedAdminFilter, adminsList]);
 
   const getChefsForSociety = (soc) => {
     if (!soc) return [];
     const socName = (soc.name || "").trim().toLowerCase();
     const socId = (soc.id || "").trim().toLowerCase();
-    return chefs.filter((c) => {
+    return scopedChefs.filter((c) => {
       const base = (c.baseSociety || "").trim().toLowerCase();
       return base && (base === socName || base === socId);
     });
@@ -165,12 +213,22 @@ export function SocietyManagementPage() {
     area: "",
     name: "",
     numberOfWings: 1,
-    wings: [{ name: "A", floors: 4 }],
+    wings: [{ name: "A", floors: 1 }],
     status: "enabled",
   });
   const [showCitySuggestions, setShowCitySuggestions] = useState(false);
   const [showAreaSuggestions, setShowAreaSuggestions] = useState(false);
   const [customCities, setCustomCities] = useState([]);
+  const [formErrors, setFormErrors] = useState({});
+
+  const clearFieldError = (...fields) => {
+    setFormErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      fields.forEach((f) => delete next[f]);
+      return next;
+    });
+  };
 
   const addCustomCity = (cityName) => {
     const formatted = toTitleCase(cityName?.trim() || "");
@@ -221,12 +279,13 @@ export function SocietyManagementPage() {
     setEditingSociety(null);
     setShowCitySuggestions(false);
     setShowAreaSuggestions(false);
+    setFormErrors({});
     setFormData({
-      city: "",
-      area: "",
+      city: isTerritoryLocked ? toTitleCase(territory.assignedCity) : "",
+      area: isTerritoryLocked ? toTitleCase(territory.assignedArea) : "",
       name: "",
       numberOfWings: 1,
-      wings: [{ name: "A", floors: 4 }],
+      wings: [{ name: "A", floors: 1 }],
       status: "enabled",
     });
   };
@@ -240,13 +299,14 @@ export function SocietyManagementPage() {
     setEditingSociety(soc);
     setShowCitySuggestions(false);
     setShowAreaSuggestions(false);
+    setFormErrors({});
     const wingsData =
       soc.wings && soc.wings.length > 0
-        ? soc.wings.map((w) => ({ ...w, name: toTitleCase(w.name), floors: Number(w.floors || 4) }))
-        : [{ name: "A", floors: Number(soc.floors || 4) }];
+        ? soc.wings.map((w) => ({ ...w, name: toTitleCase(w.name), floors: Number(w.floors || 1) }))
+        : [{ name: "A", floors: Number(soc.floors || 1) }];
     setFormData({
-      city: toTitleCase(soc.city || ""),
-      area: toTitleCase(soc.area || ""),
+      city: isTerritoryLocked ? toTitleCase(territory.assignedCity) : toTitleCase(soc.city || ""),
+      area: isTerritoryLocked ? toTitleCase(territory.assignedArea) : toTitleCase(soc.area || ""),
       name: toTitleCase(soc.name || ""),
       numberOfWings: soc.numberOfWings || wingsData.length,
       wings: wingsData,
@@ -256,11 +316,12 @@ export function SocietyManagementPage() {
   };
 
   const handleWingCountChange = (count) => {
+    clearFieldError("numberOfWings", "wingErrors", "wingsSummary");
     const num = Math.max(1, Math.min(26, parseInt(count, 10) || 1));
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const newWings = Array.from({ length: num }, (_, i) => {
       const existing = formData.wings[i];
-      return existing || { name: alphabet[i] || `W${i + 1}`, floors: 4 };
+      return existing || { name: alphabet[i] || `W${i + 1}`, floors: 1 };
     });
 
     setFormData((prev) => ({
@@ -271,6 +332,7 @@ export function SocietyManagementPage() {
   };
 
   const handleAddWing = () => {
+    clearFieldError("numberOfWings", "wingErrors", "wingsSummary");
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const currentCount = formData.wings.length;
     if (currentCount >= 26) {
@@ -278,7 +340,7 @@ export function SocietyManagementPage() {
       return;
     }
     const nextName = alphabet[currentCount] || `W${currentCount + 1}`;
-    const updatedWings = [...formData.wings, { name: nextName, floors: 4 }];
+    const updatedWings = [...formData.wings, { name: nextName, floors: 1 }];
     setFormData((prev) => ({
       ...prev,
       numberOfWings: updatedWings.length,
@@ -287,11 +349,12 @@ export function SocietyManagementPage() {
   };
 
   const handleRemoveWing = (indexToRemove) => {
+    clearFieldError("numberOfWings", "wingErrors", "wingsSummary");
     if (formData.wings.length <= 1) {
       // Clear the current wing details if only one wing remains
       setFormData((prev) => ({
         ...prev,
-        wings: [{ name: "", floors: 4 }],
+        wings: [{ name: "", floors: 1 }],
         numberOfWings: 1,
       }));
       toast.info("Cleared wing details");
@@ -306,13 +369,16 @@ export function SocietyManagementPage() {
   };
 
   const handleWingNameChange = (index, name) => {
+    clearFieldError("wingErrors", "wingsSummary");
     const updated = [...formData.wings];
     updated[index] = { ...updated[index], name: toTitleCase(name) };
     setFormData((prev) => ({ ...prev, wings: updated }));
   };
 
   const handleFloorChange = (index, floors) => {
-    const val = Math.max(1, parseInt(floors, 10) || 1);
+    clearFieldError("wingErrors", "wingsSummary");
+    const parsed = floors === "" ? "" : parseInt(floors, 10);
+    const val = parsed === "" || Number.isNaN(parsed) ? "" : parsed;
     const updated = [...formData.wings];
     updated[index] = { ...updated[index], floors: val };
     setFormData((prev) => ({ ...prev, wings: updated }));
@@ -355,33 +421,38 @@ export function SocietyManagementPage() {
   const handleSaveSociety = async (e) => {
     e.preventDefault();
 
-    const cleanedName = toTitleCase(formData.name.trim());
-    const cleanedArea = toTitleCase(formData.area.trim());
-    const cleanedCity = toTitleCase(formData.city.trim());
+    const validation = validateSocietyForm(formData, {
+      editingSociety,
+      existingSocieties: societies,
+    });
 
-    if (!cleanedName || !cleanedArea || !cleanedCity) {
-      toast.error("Please provide Society Name, Area, and City.");
+    if (!validation.isValid) {
+      setFormErrors(validation.errors);
+      const firstErr =
+        validation.errors.city ||
+        validation.errors.area ||
+        validation.errors.name ||
+        validation.errors.numberOfWings ||
+        validation.errors.wingsSummary;
+      toast.error(firstErr || "Please fix the highlighted form errors.");
       return;
     }
 
-    // Check duplicate society name in the same area
-    const duplicate = societies.find(
-      (s) =>
-        s.id !== editingSociety?.id &&
-        s.name.trim().toLowerCase() === cleanedName.toLowerCase() &&
-        s.area.trim().toLowerCase() === cleanedArea.toLowerCase()
-    );
+    setFormErrors({});
+    const {
+      name: cleanedName,
+      area: cleanedArea,
+      city: cleanedCity,
+      wings: cleanedWings,
+      numberOfWings,
+    } = validation.normalized;
 
-    if (duplicate) {
-      toast.error(`A society named "${cleanedName}" already exists in ${cleanedArea}.`);
+    if (isTerritoryLocked && !isLocationInAdminTerritory(cleanedCity, cleanedArea)) {
+      toast.error(
+        `You are only allowed to manage societies in ${toTitleCase(territory.assignedArea)}, ${toTitleCase(territory.assignedCity)}.`
+      );
       return;
     }
-
-    const cleanedWings = (formData.wings || []).map((w) => ({
-      ...w,
-      name: toTitleCase(String(w.name || "").trim()),
-      floors: Math.max(1, parseInt(w.floors, 10) || 1),
-    }));
 
     addCustomCity(cleanedCity);
 
@@ -390,6 +461,7 @@ export function SocietyManagementPage() {
       name: cleanedName,
       area: cleanedArea,
       city: cleanedCity,
+      numberOfWings,
       wings: cleanedWings,
     };
 
@@ -454,13 +526,13 @@ export function SocietyManagementPage() {
 
   // Derived cascading filter options
   const availableCities = useMemo(() => {
-    return Array.from(new Set(societies.map((s) => s.city).filter(Boolean))).sort();
-  }, [societies]);
+    return Array.from(new Set(scopedSocieties.map((s) => s.city).filter(Boolean))).sort();
+  }, [scopedSocieties]);
 
   const availableAreas = useMemo(() => {
-    const relevant = selectedCity === "all" ? societies : societies.filter((s) => s.city === selectedCity);
+    const relevant = selectedCity === "all" ? scopedSocieties : scopedSocieties.filter((s) => s.city === selectedCity);
     return Array.from(new Set(relevant.map((s) => s.area).filter(Boolean))).sort();
-  }, [societies, selectedCity]);
+  }, [scopedSocieties, selectedCity]);
 
   const activeFilterCount =
     (selectedCity !== "all" ? 1 : 0) +
@@ -470,7 +542,7 @@ export function SocietyManagementPage() {
   // Filtered Societies
   const filteredSocieties = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return societies.filter((s) => {
+    return scopedSocieties.filter((s) => {
       const matchesSearch =
         !q ||
         (s.name && s.name.toLowerCase().includes(q)) ||
@@ -484,7 +556,7 @@ export function SocietyManagementPage() {
 
       return matchesSearch && matchesCity && matchesArea && matchesStatus;
     });
-  }, [societies, searchQuery, selectedCity, selectedArea, statusFilter]);
+  }, [scopedSocieties, searchQuery, selectedCity, selectedArea, statusFilter]);
 
   // Pagination (10 rows per page)
   const [currentPage, setCurrentPage] = useState(1);
@@ -494,7 +566,7 @@ export function SocietyManagementPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedCity, selectedArea, statusFilter]);
+  }, [searchQuery, selectedCity, selectedArea, statusFilter, selectedAdminFilter]);
 
   const paginatedSocieties = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -567,8 +639,36 @@ export function SocietyManagementPage() {
             )}
           </div>
 
-          {/* Action Buttons: Filter Popover + Export Excel */}
-          <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0 justify-end">
+          {/* Action Buttons: Admin Owner Scope (Super Admin Only) + Filter Popover + Export Excel */}
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0 justify-end">
+            {isSuperAdmin && (
+              <div className="w-48">
+                <Select
+                  value={selectedAdminFilter}
+                  onValueChange={(val) => {
+                    setSelectedAdminFilter(val);
+                    setSelectedCity("all");
+                    setSelectedArea("all");
+                  }}
+                >
+                  <SelectTrigger className="h-10 px-3 rounded-xl border border-input bg-card text-foreground text-xs font-semibold">
+                    <SelectValue placeholder="My Data" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="mine">My Data (Super Admin)</SelectItem>
+                    <SelectItem value="all">All Admins (Combined)</SelectItem>
+                    {adminsList
+                      .filter((a) => a.role !== "super-admin")
+                      .map((adm) => (
+                        <SelectItem key={adm.uid || adm.id} value={adm.uid || adm.id}>
+                          Admin: {adm.name || adm.email}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             {/* Laundrysta-style Filter Popover */}
             <Popover open={isFilterOpen} onOpenChange={setIsFilterOpen}>
               <PopoverTrigger asChild>
@@ -749,11 +849,16 @@ export function SocietyManagementPage() {
                     {(currentPage - 1) * pageSize + idx + 1}
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-foreground">{toTitleCase(soc.name)}</span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground font-semibold">
                         {soc.id}
                       </span>
+                      {isSuperAdmin && selectedAdminFilter !== "mine" && (
+                        <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-primary/5 text-primary border-primary/25 font-semibold">
+                          By: {getRecordOwnerName(soc, adminsList)}
+                        </Badge>
+                      )}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       <span className={getChefCountForSociety(soc) > 0 ? "font-semibold text-emerald-700" : ""}>
@@ -882,21 +987,27 @@ export function SocietyManagementPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveSociety} className="space-y-4 py-2">
+          <form onSubmit={handleSaveSociety} noValidate className="space-y-4 py-2">
             {/* City Details with Autocomplete Suggestions & Add Option */}
             <div className="space-y-1.5 p-3 rounded-xl bg-muted/40 border border-border relative">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   City Name *
                 </Label>
-                <span className="text-[11px] text-primary font-medium">Auto-suggest or add new city</span>
+                <span className="text-[11px] text-primary font-medium">
+                  {isTerritoryLocked ? "Locked to assigned city" : "Auto-suggest or add new city"}
+                </span>
               </div>
               <div className="relative">
                 <Input
                   placeholder="e.g. Pune, Mumbai, Nagpur..."
                   value={formData.city}
-                  onClick={() => setShowCitySuggestions(true)}
+                  maxLength={50}
+                  disabled={isTerritoryLocked}
+                  onClick={() => !isTerritoryLocked && setShowCitySuggestions(true)}
                   onChange={(e) => {
+                    if (isTerritoryLocked) return;
+                    clearFieldError("city", "name");
                     setFormData({ ...formData, city: toTitleCase(e.target.value) });
                     setShowCitySuggestions(true);
                   }}
@@ -905,20 +1016,22 @@ export function SocietyManagementPage() {
                   }}
                   required
                   autoComplete="off"
-                  className="pr-9"
+                  className={`pr-9 ${isTerritoryLocked ? "bg-muted font-semibold cursor-not-allowed" : ""} ${formErrors.city ? "border-destructive focus-visible:ring-destructive" : ""}`}
                 />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => setShowCitySuggestions((prev) => !prev)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer p-1"
-                  title="Toggle city suggestions"
-                >
-                  <ChevronDown className={`size-4 transition-transform duration-200 ${showCitySuggestions ? "rotate-180" : ""}`} />
-                </button>
+                {!isTerritoryLocked && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => setShowCitySuggestions((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer p-1"
+                    title="Toggle city suggestions"
+                  >
+                    <ChevronDown className={`size-4 transition-transform duration-200 ${showCitySuggestions ? "rotate-180" : ""}`} />
+                  </button>
+                )}
 
                 {/* Floating Interactive City Suggestions Dropdown */}
-                {showCitySuggestions && (
+                {!isTerritoryLocked && showCitySuggestions && (
                   <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-popover text-popover-foreground border border-border rounded-xl shadow-xl overflow-hidden py-1 max-h-52 overflow-y-auto">
                     <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-muted-foreground border-b border-border bg-muted/50 flex items-center justify-between">
                       <span>Available Cities ({filteredCitySuggestions.length})</span>
@@ -931,6 +1044,7 @@ export function SocietyManagementPage() {
                         type="button"
                         className="w-full text-left px-3 py-2 text-xs hover:bg-primary/10 hover:text-primary transition-colors flex items-center justify-between group cursor-pointer border-b border-border/40 last:border-0"
                         onMouseDown={() => {
+                          clearFieldError("city", "area", "name");
                           setFormData((prev) => ({ ...prev, city: cityName, area: "" }));
                           setShowCitySuggestions(false);
                         }}
@@ -948,6 +1062,7 @@ export function SocietyManagementPage() {
                           className="w-full text-left px-3 py-2.5 text-xs bg-primary/10 text-primary font-bold hover:bg-primary/20 transition-colors flex items-center gap-2 cursor-pointer border-t border-primary/20"
                           onMouseDown={() => {
                             const newCity = toTitleCase(formData.city.trim());
+                            clearFieldError("city");
                             addCustomCity(newCity);
                             setFormData({ ...formData, city: newCity });
                             setShowCitySuggestions(false);
@@ -961,6 +1076,9 @@ export function SocietyManagementPage() {
                   </div>
                 )}
               </div>
+              {formErrors.city && (
+                <p className="text-[11px] font-medium text-destructive">{formErrors.city}</p>
+              )}
             </div>
 
             {/* Area Details with Autocomplete Suggestions */}
@@ -970,7 +1088,11 @@ export function SocietyManagementPage() {
                   Area Name *
                 </Label>
                 <span className="text-[11px] text-primary font-medium">
-                  {formData.city ? `Existing areas in ${formData.city}` : "Type to enter area"}
+                  {isTerritoryLocked
+                    ? "Locked to assigned area"
+                    : formData.city
+                    ? `Existing areas in ${formData.city}`
+                    : "Type to enter area"}
                 </span>
               </div>
               <div className="relative">
@@ -981,10 +1103,14 @@ export function SocietyManagementPage() {
                       : "e.g. Enter area name"
                   }
                   value={formData.area}
+                  maxLength={60}
+                  disabled={isTerritoryLocked}
                   onClick={() => {
-                    if (areasForSelectedCity.length > 0) setShowAreaSuggestions(true);
+                    if (!isTerritoryLocked && areasForSelectedCity.length > 0) setShowAreaSuggestions(true);
                   }}
                   onChange={(e) => {
+                    if (isTerritoryLocked) return;
+                    clearFieldError("area", "name");
                     setFormData({ ...formData, area: toTitleCase(e.target.value) });
                     if (areasForSelectedCity.length > 0) setShowAreaSuggestions(true);
                   }}
@@ -993,9 +1119,9 @@ export function SocietyManagementPage() {
                   }}
                   required
                   autoComplete="off"
-                  className={areasForSelectedCity.length > 0 ? "pr-9" : ""}
+                  className={`${areasForSelectedCity.length > 0 && !isTerritoryLocked ? "pr-9" : ""} ${isTerritoryLocked ? "bg-muted font-semibold cursor-not-allowed" : ""} ${formErrors.area ? "border-destructive focus-visible:ring-destructive" : ""}`}
                 />
-                {areasForSelectedCity.length > 0 && (
+                {!isTerritoryLocked && areasForSelectedCity.length > 0 && (
                   <button
                     type="button"
                     tabIndex={-1}
@@ -1008,7 +1134,7 @@ export function SocietyManagementPage() {
                 )}
 
                 {/* Floating Interactive Suggestions Dropdown */}
-                {showAreaSuggestions && filteredAreaSuggestions.length > 0 && (
+                {!isTerritoryLocked && showAreaSuggestions && filteredAreaSuggestions.length > 0 && (
                   <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-popover text-popover-foreground border border-border rounded-xl shadow-xl overflow-hidden py-1 max-h-48 overflow-y-auto">
                     <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-muted-foreground border-b border-border bg-muted/50 flex items-center justify-between">
                       <span>Areas in {formData.city} ({filteredAreaSuggestions.length})</span>
@@ -1026,6 +1152,7 @@ export function SocietyManagementPage() {
                           type="button"
                           onMouseDown={(e) => {
                             e.preventDefault();
+                            clearFieldError("area", "name");
                             setFormData((prev) => ({ ...prev, area: suggestion }));
                             setShowAreaSuggestions(false);
                           }}
@@ -1048,6 +1175,9 @@ export function SocietyManagementPage() {
                   </div>
                 )}
               </div>
+              {formErrors.area && (
+                <p className="text-[11px] font-medium text-destructive">{formErrors.area}</p>
+              )}
             </div>
 
             {/* Society In Area */}
@@ -1055,14 +1185,24 @@ export function SocietyManagementPage() {
               <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Society Name & Structure *
               </Label>
-              <Input
-                placeholder="e.g. Green Valley Society"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: toTitleCase(e.target.value) })}
-                onBlur={() => setFormData((prev) => ({ ...prev, name: toTitleCase(prev.name.trim()) }))}
-                required
-                autoComplete="off"
-              />
+              <div className="space-y-1">
+                <Input
+                  placeholder="e.g. Green Valley Society"
+                  value={formData.name}
+                  maxLength={80}
+                  onChange={(e) => {
+                    clearFieldError("name");
+                    setFormData({ ...formData, name: toTitleCase(e.target.value) });
+                  }}
+                  onBlur={() => setFormData((prev) => ({ ...prev, name: toTitleCase(prev.name.trim()) }))}
+                  required
+                  autoComplete="off"
+                  className={formErrors.name ? "border-destructive focus-visible:ring-destructive" : ""}
+                />
+                {formErrors.name && (
+                  <p className="text-[11px] font-medium text-destructive">{formErrors.name}</p>
+                )}
+              </div>
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
@@ -1086,7 +1226,7 @@ export function SocietyManagementPage() {
                       max={26}
                       value={formData.numberOfWings}
                       onChange={(e) => handleWingCountChange(e.target.value)}
-                      className="h-9 text-center text-xs font-bold"
+                      className={`h-9 text-center text-xs font-bold ${formErrors.numberOfWings ? "border-destructive" : ""}`}
                     />
                     <Button
                       type="button"
@@ -1100,6 +1240,9 @@ export function SocietyManagementPage() {
                       <Plus className="size-3.5" />
                     </Button>
                   </div>
+                  {formErrors.numberOfWings && (
+                    <p className="text-[11px] font-medium text-destructive mt-1">{formErrors.numberOfWings}</p>
+                  )}
                 </div>
                 <div>
                   <Label className="text-xs font-semibold">Initial Status</Label>
@@ -1123,65 +1266,75 @@ export function SocietyManagementPage() {
                 </div>
 
                 <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-                  {formData.wings.map((w, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-3 bg-card p-2.5 rounded-xl border border-border">
-                      {/* 1. Wing Name Input */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-xs text-muted-foreground font-semibold">Wing</span>
-                        <Input
-                          type="text"
-                          value={w.name}
-                          onChange={(e) => handleWingNameChange(idx, e.target.value)}
-                          className="h-8 text-xs font-semibold px-2.5 w-32 sm:w-36 bg-background"
-                          placeholder="e.g. Chandrakala"
-                          maxLength={30}
-                        />
-                      </div>
+                  {formData.wings.map((w, idx) => {
+                    const rowError = formErrors.wingErrors?.[idx];
+                    return (
+                      <div key={idx} className={`bg-card p-2.5 rounded-xl border space-y-1.5 ${rowError ? "border-destructive" : "border-border"}`}>
+                        <div className="flex items-center justify-between gap-3">
+                          {/* 1. Wing Name Input */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs text-muted-foreground font-semibold">Wing</span>
+                            <Input
+                              type="text"
+                              value={w.name}
+                              onChange={(e) => handleWingNameChange(idx, e.target.value)}
+                              className={`h-8 text-xs font-semibold px-2.5 w-32 sm:w-36 bg-background ${rowError?.name ? "border-destructive focus-visible:ring-destructive" : ""}`}
+                              placeholder="e.g. Chandrakala"
+                              maxLength={30}
+                            />
+                          </div>
 
-                      {/* 2. Floor Stepper Pill & Label */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex items-center border border-input rounded-lg overflow-hidden bg-background shadow-2xs">
+                          {/* 2. Floor Stepper Pill & Label */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className={`flex items-center border rounded-lg overflow-hidden bg-background shadow-2xs ${rowError?.floors ? "border-destructive" : "border-input"}`}>
+                              <button
+                                type="button"
+                                className="size-7 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                onClick={() => handleFloorChange(idx, Math.max(1, Number(w.floors || 1) - 1))}
+                                disabled={Number(w.floors) <= 1}
+                                title="Decrease floors (-)"
+                              >
+                                <Minus className="size-3" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                max={60}
+                                value={w.floors}
+                                onChange={(e) => handleFloorChange(idx, e.target.value)}
+                                className="h-7 w-9 text-xs font-bold text-center border-x border-input bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                              <button
+                                type="button"
+                                className="size-7 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                onClick={() => handleFloorChange(idx, Math.min(60, Number(w.floors || 1) + 1))}
+                                disabled={Number(w.floors) >= 60}
+                                title="Increase floors (+)"
+                              >
+                                <Plus className="size-3" />
+                              </button>
+                            </div>
+                            <span className="text-xs text-muted-foreground font-medium select-none">Floors</span>
+                          </div>
+
+                          {/* 3. Delete / Clear Button */}
                           <button
                             type="button"
-                            className="size-7 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                            onClick={() => handleFloorChange(idx, Math.max(1, Number(w.floors || 1) - 1))}
-                            disabled={Number(w.floors) <= 1}
-                            title="Decrease floors (-)"
+                            onClick={() => handleRemoveWing(idx)}
+                            className="size-8 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors cursor-pointer shrink-0"
+                            title={formData.wings.length > 1 ? `Remove Wing ${w.name || idx + 1}` : "Clear wing details"}
                           >
-                            <Minus className="size-3" />
-                          </button>
-                          <input
-                            type="number"
-                            min={1}
-                            max={60}
-                            value={w.floors}
-                            onChange={(e) => handleFloorChange(idx, e.target.value)}
-                            className="h-7 w-9 text-xs font-bold text-center border-x border-input bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                          <button
-                            type="button"
-                            className="size-7 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                            onClick={() => handleFloorChange(idx, Math.min(60, Number(w.floors || 1) + 1))}
-                            disabled={Number(w.floors) >= 60}
-                            title="Increase floors (+)"
-                          >
-                            <Plus className="size-3" />
+                            <Trash2 className="size-3.5" />
                           </button>
                         </div>
-                        <span className="text-xs text-muted-foreground font-medium select-none">Floors</span>
+                        {(rowError?.name || rowError?.floors) && (
+                          <p className="text-[11px] font-medium text-destructive">
+                            {rowError.name || rowError.floors}
+                          </p>
+                        )}
                       </div>
-
-                      {/* 3. Delete / Clear Button */}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveWing(idx)}
-                        className="size-8 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors cursor-pointer shrink-0"
-                        title={formData.wings.length > 1 ? `Remove Wing ${w.name || idx + 1}` : "Clear wing details"}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Quick dashed button to add more wings */}

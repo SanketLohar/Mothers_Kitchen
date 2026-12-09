@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { isFirebaseConfigured } from "@/lib/firebase";
+import { isSuperAdminSession } from "@/lib/adminSession";
 import {
   HIGHLIGHT_SECTIONS,
   subscribeToHighlights,
@@ -314,10 +315,12 @@ function HighlightSlotCard({
 }
 
 export function HighlightsPage() {
+  const isSuperAdmin = isSuperAdminSession();
+
   // Top Panel: "mothers_kitchen" | "marketplace"
   const [activeSection, setActiveSection] = useState(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
-  // Scope Tabs: "global" | "society"
-  const [activeScopeTab, setActiveScopeTab] = useState("global");
+  // Scope Tabs: "global" | "society" (Regular admins only manage their own Society Specific Highlights)
+  const [activeScopeTab, setActiveScopeTab] = useState(() => (isSuperAdmin ? "global" : "society"));
 
   // Global highlights per section
   const [globalBySection, setGlobalBySection] = useState({
@@ -453,28 +456,29 @@ export function HighlightsPage() {
     return { configuredSocieties: configured, otherSocieties: others };
   }, [availableSocieties, configuredSocietiesMap]);
 
-  // All societies system-wide that have uploaded or live highlights in active section
+  // Owned societies system-wide that have uploaded or live highlights in active section
   const societiesWithHighlights = useMemo(() => {
     const configuredIds = Object.keys(configuredSocietiesMap);
     return configuredIds
       .map((socId) => {
         const matchingSoc = societiesList.find((s) => s.id === socId || s.name === socId);
+        if (!matchingSoc) return null;
         const slots = configuredSocietiesMap[socId] || [];
         const liveSlots = slots.filter((x) => x.isActive && x.imageUrl);
         const uploadedSlots = slots.filter((x) => x.imageUrl || x.title);
 
         return {
           id: socId,
-          name: matchingSoc?.name || socId,
-          city: matchingSoc?.city || "",
-          area: matchingSoc?.area || "",
+          name: matchingSoc.name || socId,
+          city: matchingSoc.city || "",
+          area: matchingSoc.area || "",
           liveCount: liveSlots.length,
           uploadedCount: uploadedSlots.length,
           hasLive: liveSlots.length > 0,
           hasUploaded: uploadedSlots.length > 0,
         };
       })
-      .filter((s) => s.hasUploaded)
+      .filter((s) => s && s.hasUploaded)
       .sort((a, b) => {
         if (b.liveCount !== a.liveCount) {
           return b.liveCount - a.liveCount;
@@ -995,7 +999,7 @@ export function HighlightsPage() {
             onClick={() => {
               if (activeSection !== HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN) {
                 setActiveSection(HIGHLIGHT_SECTIONS.MOTHERS_KITCHEN);
-                setActiveScopeTab("global");
+                setActiveScopeTab(isSuperAdmin ? "global" : "society");
                 setShowAllConfiguredSocieties(false);
               }
             }}
@@ -1014,7 +1018,7 @@ export function HighlightsPage() {
             onClick={() => {
               if (activeSection !== HIGHLIGHT_SECTIONS.MARKETPLACE) {
                 setActiveSection(HIGHLIGHT_SECTIONS.MARKETPLACE);
-                setActiveScopeTab("global");
+                setActiveScopeTab(isSuperAdmin ? "global" : "society");
                 setShowAllConfiguredSocieties(false);
               }
             }}
@@ -1029,20 +1033,22 @@ export function HighlightsPage() {
           </button>
         </div>
 
-        {/* Scope Tabs: Global | Society Specific */}
+        {/* Scope Tabs: Global (Super Admin only) | Society Specific */}
         <div className="flex items-center gap-2 bg-muted/60 p-1 rounded-2xl border border-border/60 w-fit">
-          <button
-            type="button"
-            onClick={() => setActiveScopeTab("global")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-              activeScopeTab === "global"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground"
-            }`}
-          >
-            <Globe className="size-4" />
-            <span>Global Highlights</span>
-          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveScopeTab("global")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                activeScopeTab === "global"
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <Globe className="size-4" />
+              <span>Global Highlights</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1059,8 +1065,8 @@ export function HighlightsPage() {
         </div>
       </div>
 
-      {/* ======================= TAB 1: GLOBAL HIGHLIGHTS ======================= */}
-      {activeScopeTab === "global" && (
+      {/* ======================= TAB 1: GLOBAL HIGHLIGHTS (Super Admin Only) ======================= */}
+      {isSuperAdmin && activeScopeTab === "global" && (
         <div className="space-y-6">
           {/* Information Banner */}
           <div className="p-3.5 rounded-xl bg-primary/5 border border-primary/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

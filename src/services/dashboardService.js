@@ -1,5 +1,12 @@
 import { collection, onSnapshot } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
+import {
+  getCurrentAdminOwner,
+  isRecordOwnedByCurrentAdmin,
+  doesCustomerMatchSocieties,
+  doesOrderMatchAdminScope,
+} from "@/lib/adminSession";
+import { getAcceptedOrderRevenue } from "@/lib/orderMetrics";
 
 const EMPTY_STATS = {
   totalSocieties: 0,
@@ -11,8 +18,9 @@ const EMPTY_STATS = {
 };
 
 /**
- * Subscribes to operational KPI counts across live Firestore collections.
- * Returns only real data present in the database.
+ * Subscribes to operational KPI counts across live Firestore collections,
+ * scoped strictly to the logged-in Admin / Super Admin's own societies, chefs, sellers,
+ * and derived customers/orders.
  */
 export function subscribeToDashboardKpis(callback) {
   if (!isFirebaseConfigured || !db) {
@@ -20,73 +28,115 @@ export function subscribeToDashboardKpis(callback) {
     return () => {};
   }
 
-  const stats = { ...EMPTY_STATS };
+  let rawSocieties = [];
+  let rawUsers = [];
+  let allCustomers = [];
+  let allOrders = [];
+
+  const recomputeAndEmit = () => {
+    const owner = getCurrentAdminOwner();
+    const isSuper = owner.isSuperAdmin;
+
+    const scopedSocieties = isSuper
+      ? rawSocieties
+      : rawSocieties.filter((s) => isRecordOwnedByCurrentAdmin(s, owner));
+    const scopedUsers = isSuper
+      ? rawUsers
+      : rawUsers.filter((u) => isRecordOwnedByCurrentAdmin(u, owner));
+    const totalSocieties = scopedSocieties.length;
+
+    let chefsCount = 0;
+    let sellersCount = 0;
+    scopedUsers.forEach((d) => {
+      if (d.role === "seller" || d.role === "marketplace" || String(d.id).startsWith("SELLER_")) {
+        sellersCount++;
+      } else {
+        chefsCount++;
+      }
+    });
+
+    const scopedCustomers = isSuper
+      ? allCustomers
+      : allCustomers.filter((c) => doesCustomerMatchSocieties(c, scopedSocieties));
+    const scopedOrders = isSuper
+      ? allOrders
+      : allOrders.filter((o) => doesOrderMatchAdminScope(o, scopedSocieties, scopedUsers));
+
+    let totalRevenue = 0;
+    scopedOrders.forEach((o) => {
+      totalRevenue += getAcceptedOrderRevenue(o);
+    });
+
+    callback({
+      totalSocieties,
+      totalChefs: chefsCount,
+      totalSellers: sellersCount,
+      totalCustomers: scopedCustomers.length,
+      totalOrders: scopedOrders.length,
+      totalRevenue,
+    });
+  };
+
   const unsubs = [];
 
   try {
-    // 1. Societies Count
     unsubs.push(
-      onSnapshot(collection(db, "societies"), (snap) => {
-        stats.totalSocieties = snap.size;
-        callback({ ...stats });
-      }, () => {})
+      onSnapshot(
+        collection(db, "societies"),
+        (snap) => {
+          rawSocieties = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          recomputeAndEmit();
+        },
+        () => {}
+      )
     );
 
-    // 2. Users Count (Chefs & Sellers from 'users' collection)
     unsubs.push(
-      onSnapshot(collection(db, "users"), (snap) => {
-        if (!snap.empty) {
-          let chefsCount = 0;
-          let sellersCount = 0;
-          snap.forEach((doc) => {
-            const d = doc.data();
-            if (d.role === "seller" || doc.id.startsWith("SELLER_")) {
-              sellersCount++;
-            } else {
-              chefsCount++;
-            }
-          });
-          stats.totalChefs = chefsCount;
-          stats.totalSellers = sellersCount;
-          callback({ ...stats });
-        } else {
-          // Fallback to legacy chefs collection if users is empty
-          onSnapshot(collection(db, "chefs"), (legacySnap) => {
-            stats.totalChefs = legacySnap.size;
-            stats.totalSellers = 0;
-            callback({ ...stats });
-          }, () => {});
-        }
-      }, () => {})
+      onSnapshot(
+        collection(db, "users"),
+        (snap) => {
+          rawUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          recomputeAndEmit();
+        },
+        () => {}
+      )
     );
 
-    // 3. Customers Count
     unsubs.push(
-      onSnapshot(collection(db, "customers"), (snap) => {
-        stats.totalCustomers = snap.size;
-        callback({ ...stats });
-      }, () => {})
+      onSnapshot(
+        collection(db, "customers"),
+        (snap) => {
+          allCustomers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          recomputeAndEmit();
+        },
+        () => {}
+      )
     );
 
-    // 4. Orders Count & Revenue
     unsubs.push(
-      onSnapshot(collection(db, "orders"), (snap) => {
-        stats.totalOrders = snap.size;
-        let rev = 0;
-        snap.forEach((doc) => {
-          const d = doc.data();
-          rev += Number(d.amount || d.totalAmount || d.finalPrice || 0);
-        });
-        stats.totalRevenue = rev;
-        callback({ ...stats });
-      }, () => {})
+      onSnapshot(
+        collection(db, "orders"),
+        (snap) => {
+          allOrders = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          recomputeAndEmit();
+        },
+        () => {}
+      )
     );
   } catch (err) {
     console.warn("KPI snapshot error:", err);
     callback(EMPTY_STATS);
   }
 
+  const handleSessionChange = () => recomputeAndEmit();
+  if (typeof window !== "undefined") {
+    window.addEventListener("mk-admin-session-changed", handleSessionChange);
+  }
+
   return () => {
     unsubs.forEach((u) => typeof u === "function" && u());
+    if (typeof window !== "undefined") {
+      window.removeEventListener("mk-admin-session-changed", handleSessionChange);
+    }
   };
 }

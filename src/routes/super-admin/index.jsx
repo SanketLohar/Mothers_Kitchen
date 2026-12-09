@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
+import { getAcceptedOrderRevenue } from "@/lib/orderMetrics";
 import { subscribeToDashboardKpis } from "@/services/dashboardService";
 import { subscribeToSocieties } from "@/services/societyService";
 import { subscribeToOrders } from "@/services/orderService";
@@ -45,9 +46,13 @@ function DashboardPage() {
       setLoading(false);
     });
 
-    const unsubSocs = subscribeToSocieties((list) => {
-      setSocieties(list || []);
-    });
+    const unsubSocs = subscribeToSocieties(
+      (list) => {
+        setSocieties(list || []);
+      },
+      undefined,
+      { includeAllForSuperAdmin: true }
+    );
 
     const unsubOrders = subscribeToOrders((list) => {
       setOrders(list || []);
@@ -86,9 +91,7 @@ function DashboardPage() {
         const totalOrders = matchingOrders.length;
         let totalRevenue = 0;
         matchingOrders.forEach((o) => {
-          if (o.status !== "rejected" && o.status !== "cancelled") {
-            totalRevenue += Number(o.totalAmount || o.amount || o.itemTotal || 0);
-          }
+          totalRevenue += getAcceptedOrderRevenue(o);
         });
 
         return {

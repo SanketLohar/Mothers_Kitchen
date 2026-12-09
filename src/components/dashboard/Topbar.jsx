@@ -31,9 +31,20 @@ import {
   clearAllNotifications,
 } from "@/services/notificationService";
 import { formatRelativeTime } from "@/lib/utils";
+import { getCurrentAdminSession, isSuperAdminSession } from "@/lib/adminSession";
 
-export function Topbar({ title, subtitle, headerAction }) {
+export function Topbar({ title, subtitle, headerAction, session: propSession }) {
   const navigate = useNavigate();
+  const activeSession = propSession || getCurrentAdminSession();
+  const isSuper = isSuperAdminSession(activeSession);
+  const adminName = activeSession?.name || (isSuper ? "Admin" : "Admin");
+  const adminInitials = adminName
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase() || "AD";
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
@@ -300,11 +311,17 @@ export function Topbar({ title, subtitle, headerAction }) {
           {/* Admin Avatar Pill */}
           <div className="flex items-center gap-2.5 pl-3 border-l border-border">
             <div className="size-8 rounded-full bg-primary/15 border border-primary/30 text-primary font-bold text-xs flex items-center justify-center">
-              AD
+              {adminInitials}
             </div>
             <div className="hidden sm:block text-left">
-              <div className="text-xs font-bold text-foreground leading-tight">Admin</div>
-              <div className="text-[10px] text-muted-foreground">Super Admin</div>
+              <div className="text-xs font-bold text-foreground leading-tight">{adminName}</div>
+              <div className="text-[10px] text-muted-foreground">
+                {isSuper
+                  ? "Super Admin"
+                  : activeSession?.assignedArea && activeSession?.assignedCity
+                  ? `Admin • ${activeSession.assignedArea}, ${activeSession.assignedCity}`
+                  : "Admin"}
+              </div>
             </div>
           </div>
         </div>

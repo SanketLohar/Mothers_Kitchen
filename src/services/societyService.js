@@ -10,6 +10,11 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
+import {
+  getCurrentAdminOwner,
+  isRecordOwnedByCurrentAdmin,
+  isLocationInAdminTerritory,
+} from "@/lib/adminSession";
 
 const COLLECTION_NAME = "societies";
 
@@ -94,6 +99,8 @@ export async function getUniqueSocietyId(name) {
 let hasMigratedLegacy = false;
 export async function migrateLegacySocietyIds() {
   if (!isFirebaseConfigured || !db || hasMigratedLegacy) return;
+  const owner = getCurrentAdminOwner();
+  if (!owner.isSuperAdmin) return;
   hasMigratedLegacy = true;
 
   try {
@@ -144,7 +151,7 @@ export async function migrateLegacySocietyIds() {
  * Subscribes to live real-time updates for Societies.
  * Returns only data present in the database.
  */
-export function subscribeToSocieties(callback, onError) {
+export function subscribeToSocieties(callback, onError, options = {}) {
   if (!isFirebaseConfigured || !db) {
     callback([], true);
     return () => {};
@@ -154,16 +161,19 @@ export function subscribeToSocieties(callback, onError) {
   migrateLegacySocietyIds();
 
   const colRef = collection(db, COLLECTION_NAME);
+  let latestDocs = [];
 
-  return onSnapshot(
-    colRef,
-    (snapshot) => {
-      if (snapshot.empty) {
-        callback([], true /* isEmptyInFirestore */);
-        return;
-      }
+  const emitScoped = () => {
+    if (!latestDocs.length) {
+      callback([], true /* isEmptyInFirestore */);
+      return;
+    }
 
-      const list = snapshot.docs.map((docSnap) => {
+    const owner = getCurrentAdminOwner();
+    const allowAll = Boolean(options?.includeAllForSuperAdmin && owner.isSuperAdmin);
+    const list = latestDocs
+      .filter((docSnap) => allowAll || isRecordOwnedByCurrentAdmin(docSnap.data(), owner))
+      .map((docSnap) => {
         const data = docSnap.data();
         return {
           id: docSnap.id,
@@ -176,7 +186,14 @@ export function subscribeToSocieties(callback, onError) {
         };
       });
 
-      callback(list, false);
+    callback(list, false);
+  };
+
+  const unsubSnapshot = onSnapshot(
+    colRef,
+    (snapshot) => {
+      latestDocs = snapshot.empty ? [] : snapshot.docs;
+      emitScoped();
     },
     (error) => {
       console.warn("Firestore societies subscription error:", error);
@@ -184,6 +201,18 @@ export function subscribeToSocieties(callback, onError) {
       callback([], true);
     }
   );
+
+  const handleSessionChange = () => emitScoped();
+  if (typeof window !== "undefined") {
+    window.addEventListener("mk-admin-session-changed", handleSessionChange);
+  }
+
+  return () => {
+    unsubSnapshot();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("mk-admin-session-changed", handleSessionChange);
+    }
+  };
 }
 
 /**
@@ -194,6 +223,12 @@ export async function createSociety(data) {
     throw new Error("Firebase is not configured.");
   }
 
+  const owner = getCurrentAdminOwner();
+  if (!owner.isSuperAdmin && !isLocationInAdminTerritory(data.city, data.area, owner)) {
+    throw new Error(
+      `You can only add societies inside your assigned area (${owner.assignedArea || "N/A"}, ${owner.assignedCity || "N/A"}).`
+    );
+  }
   const societyId = await getUniqueSocietyId(data.name);
   const docRef = doc(db, COLLECTION_NAME, societyId);
 
@@ -208,6 +243,8 @@ export async function createSociety(data) {
     wings: data.wings || [],
     totalChefs: Number(data.totalChefs || 0),
     totalCustomers: Number(data.totalCustomers || 0),
+    createdByAdminId: data.createdByAdminId || owner.uid || "",
+    createdByAdminEmail: data.createdByAdminEmail || owner.email || "",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -222,6 +259,13 @@ export async function createSociety(data) {
 export async function updateSociety(societyId, data) {
   if (!isFirebaseConfigured || !db) {
     throw new Error("Firebase is not configured.");
+  }
+
+  const owner = getCurrentAdminOwner();
+  if (!owner.isSuperAdmin && !isLocationInAdminTerritory(data.city, data.area, owner)) {
+    throw new Error(
+      `You can only manage societies inside your assigned area (${owner.assignedArea || "N/A"}, ${owner.assignedCity || "N/A"}).`
+    );
   }
 
   const docRef = doc(db, COLLECTION_NAME, societyId);
