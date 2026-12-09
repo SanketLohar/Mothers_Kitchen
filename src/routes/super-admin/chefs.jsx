@@ -522,19 +522,30 @@ export function ChefManagementPage() {
 
   const handleFormSocietyChange = (newSoc) => {
     clearFieldError("baseSociety", "wing", "floor", "address", "assignedSocieties");
+    if (!newSoc || newSoc === "__none__") {
+      setFormData((prev) => ({
+        ...prev,
+        baseSociety: "",
+        wing: "",
+        floor: "",
+        address: updateFormattedAddress(prev.flatNumber, "", "", "", prev.area, prev.city),
+      }));
+      return;
+    }
+
     const found = societiesList.find((s) => s.name === newSoc || s.id === newSoc);
     const city = found?.city || formData.city;
     const area = found?.area || formData.area;
 
-    // Auto-select first available wing of this society
-    let defaultWingName = "A";
+    // Auto-select first available wing of this society if wings exist
+    let defaultWingName = "";
     if (found?.wings && found.wings.length > 0) {
       const firstW = found.wings[0];
-      defaultWingName = cleanWingTag(typeof firstW === "string" ? firstW : firstW?.name) || "A";
+      defaultWingName = cleanWingTag(typeof firstW === "string" ? firstW : firstW?.name) || "";
     }
 
     const defaultWing = defaultWingName ? `Wing ${defaultWingName}` : "";
-    const defaultFloor = "1";
+    const defaultFloor = defaultWingName ? "1" : "";
 
     setFormData((prev) => ({
       ...prev,
@@ -544,8 +555,8 @@ export function ChefManagementPage() {
       wing: defaultWing,
       floor: defaultFloor,
       address: updateFormattedAddress(prev.flatNumber, defaultFloor, defaultWing, newSoc, area, city),
-      // ONLY base society should be selected!
-      assignedSocieties: newSoc ? [newSoc] : [],
+      // Keep base society selected if newly chosen
+      assignedSocieties: Array.from(new Set([...(prev.assignedSocieties || []), newSoc])),
     }));
   };
 
@@ -728,10 +739,11 @@ export function ChefManagementPage() {
     const chefCity = toTitleCase(foundSoc?.city || chef.city || formAvailableCities[0] || "");
     const chefArea = toTitleCase(foundSoc?.area || chef.area || "");
     const chefBaseSoc = toTitleCase(chef.baseSociety || foundSoc?.name || "");
-    const rawWing = chef.wing || foundSoc?.wings?.[0]?.name || "A";
+    const rawWing = chef.wing || "";
     const cleanW = cleanWingTag(rawWing);
-    const chefWing = cleanW ? `Wing ${cleanW}` : "Wing A";
-    const chefFloor = chef.floor ? String(chef.floor).replace(/\D/g, "") || "1" : "1";
+    const chefWing = cleanW ? `Wing ${cleanW}` : "";
+    const chefFloor = chef.floor ? String(chef.floor).replace(/\D/g, "") : "";
+    const chefFlat = chef.flatNumber || "";
 
     const isDeactivated = Boolean(chef.isDeactivatedByAdmin);
     const isActive = isDeactivated ? false : (chef.isActive !== undefined ? Boolean(chef.isActive) : true);
@@ -746,11 +758,11 @@ export function ChefManagementPage() {
       city: chefCity,
       area: chefArea,
       baseSociety: chefBaseSoc,
-      flatNumber: chef.flatNumber || "1",
+      flatNumber: chefFlat,
       floor: chefFloor,
       wing: chefWing,
       street: chef.street || "",
-      address: chef.address || updateFormattedAddress(chef.flatNumber || "1", chefFloor, chefWing, chefBaseSoc, chefArea, chefCity),
+      address: chef.address || updateFormattedAddress(chefFlat, chefFloor, chefWing, chefBaseSoc, chefArea, chefCity),
       assignedSocieties: chef.assignedSocieties || (chefBaseSoc ? [chefBaseSoc] : []),
       defaultPassword: "••••••••",
       isDeactivatedByAdmin: isDeactivated,
@@ -950,7 +962,7 @@ export function ChefManagementPage() {
     const chefMob = validation.normalized.mobileNumber;
     const flatNumber = validation.normalized.flatNumber;
     const floor = validation.normalized.floor;
-    const wing = String(validation.normalized.wing || (availableWingsForSociety[0]?.name || "A")).trim();
+    const wing = String(validation.normalized.wing || "").trim();
     const assignedSocieties = validation.normalized.assignedSocieties;
 
     const isDeactivated = Boolean(formData.isDeactivatedByAdmin);
@@ -2126,17 +2138,19 @@ export function ChefManagementPage() {
               <div className="space-y-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">
-                    {isSellerRole(formData.role) ? "Base Operating Society *" : "Base Residence Society *"}
+                    {isSellerRole(formData.role) ? "Base Operating Society" : "Base Residence Society"}{" "}
+                    <span className="text-muted-foreground font-normal">(Optional)</span>
                   </Label>
                   <Select
-                    value={formData.baseSociety || ""}
+                    value={formData.baseSociety || "__none__"}
                     onValueChange={(val) => handleFormSocietyChange(val)}
                     disabled={!formData.area}
                   >
                     <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.baseSociety ? "border-destructive" : "border-input"}`}>
-                      <SelectValue placeholder={formData.area ? `Select Base ${isSellerRole(formData.role) ? "Operating" : "Residence"} Society` : "Select Area First"} />
+                      <SelectValue placeholder={formData.area ? `Select Base ${isSellerRole(formData.role) ? "Operating" : "Residence"} Society (Optional)` : "Select Area First"} />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="__none__">None (Optional)</SelectItem>
                       {formAvailableSocieties.map((soc, idx) => (
                         <SelectItem key={`opt-soc-${soc.id || soc.name}-${idx}`} value={soc.name}>
                           {toTitleCase(soc.name)}
@@ -2154,14 +2168,16 @@ export function ChefManagementPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {/* 1. Wing/Building : Dropdown from data stored under society option */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">Wing / Building *</Label>
+                    <Label className="text-xs font-semibold">
+                      Wing / Building <span className="text-muted-foreground font-normal">(Optional)</span>
+                    </Label>
                     <Select
                       value={formData.wing || ""}
                       onValueChange={(val) => handleFormWingChange(val)}
                       disabled={!formData.baseSociety}
                     >
                       <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.wing ? "border-destructive" : "border-input"}`}>
-                        <SelectValue placeholder="Select Wing" />
+                        <SelectValue placeholder="Optional" />
                       </SelectTrigger>
                       <SelectContent>
                         {availableWingsForSociety.map((w, idx) => (
@@ -2178,14 +2194,16 @@ export function ChefManagementPage() {
 
                   {/* 2. Floor : Dropdown dynamically loaded for the selected society & wing */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">Floor *</Label>
+                    <Label className="text-xs font-semibold">
+                      Floor <span className="text-muted-foreground font-normal">(Optional)</span>
+                    </Label>
                     <Select
                       value={formData.floor ? String(formData.floor) : ""}
                       onValueChange={(val) => handleFormFloorChange(val)}
                       disabled={!formData.baseSociety}
                     >
                       <SelectTrigger className={`w-full h-10 px-3 rounded-xl border bg-card text-foreground text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed ${formErrors.floor ? "border-destructive" : "border-input"}`}>
-                        <SelectValue placeholder="Select Floor" />
+                        <SelectValue placeholder="Optional" />
                       </SelectTrigger>
                       <SelectContent>
                         {availableFloorsForWing.map((fl, idx) => (
@@ -2202,15 +2220,16 @@ export function ChefManagementPage() {
 
                   {/* 3. Flat Number : Text box accepting number */}
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold">Flat Number *</Label>
+                    <Label className="text-xs font-semibold">
+                      Flat Number <span className="text-muted-foreground font-normal">(Optional)</span>
+                    </Label>
                     <Input
                       type="number"
                       min={1}
-                      placeholder="e.g. 402"
+                      placeholder="e.g. 402 (Optional)"
                       value={formData.flatNumber || ""}
                       onChange={(e) => handleFormFlatChange(e.target.value)}
                       className={`h-10 text-xs font-semibold ${formErrors.flatNumber ? "border-destructive focus-visible:ring-destructive" : ""}`}
-                      required
                     />
                     {formErrors.flatNumber && (
                       <p className="text-[11px] font-medium text-destructive">{formErrors.flatNumber}</p>
@@ -2222,18 +2241,17 @@ export function ChefManagementPage() {
               {/* Formatted Complete Address Preview */}
               <div className="space-y-1 pt-1">
                 <Label htmlFor="chefAddress" className="text-xs text-muted-foreground font-semibold">
-                  Complete Address (Auto-Formatted) *
+                  Complete Address (Auto-Formatted) <span className="font-normal">(Optional)</span>
                 </Label>
                 <Input
                   id="chefAddress"
-                  placeholder="e.g. Flat 101, Floor 1, Wing A, Pearl, Vishrambag, Sangli"
+                  placeholder="e.g. Vishrambag, Sangli or full street address"
                   value={formData.address}
                   onChange={(e) => {
                     clearFieldError("address");
                     setFormData({ ...formData, address: e.target.value });
                   }}
                   className={`text-xs bg-muted/50 font-medium ${formErrors.address ? "border-destructive focus-visible:ring-destructive" : ""}`}
-                  required
                 />
                 {formErrors.address && (
                   <p className="text-[11px] font-medium text-destructive">{formErrors.address}</p>

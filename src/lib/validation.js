@@ -110,40 +110,40 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
     errors.photoUrl = `${roleLabel} photograph is mandatory for registration.`;
   }
 
-  // 7. Location Hierarchy (City, Area, Base Society)
+  // 7. Location Hierarchy (City & Area required; Base Society optional)
   const city = toTitleCase(String(formData.city || "").trim());
   const area = toTitleCase(String(formData.area || "").trim());
   const baseSociety = toTitleCase(String(formData.baseSociety || "").trim());
 
   if (!city) errors.city = "Please select a city.";
   if (!area) errors.area = "Please select an area.";
-  if (!baseSociety) {
-    errors.baseSociety = `Please select a base ${normalizedRole === "seller" ? "operating" : "residence"} society.`;
-  }
 
-  // 8. Wing, Floor, Flat Number
+  // 8. Wing, Floor, Flat Number (Optional; validate format only when filled)
   const wing = String(formData.wing || "").trim();
-  if (baseSociety && !wing) {
-    errors.wing = "Please select a wing / building.";
-  }
 
-  const floorNum = Number(formData.floor);
-  if (!formData.floor || !Number.isInteger(floorNum) || floorNum < 1) {
+  const rawFloor = String(formData.floor || "").trim();
+  const floorNum = rawFloor ? Number(rawFloor) : 0;
+  if (rawFloor && (!Number.isInteger(floorNum) || floorNum < 1)) {
     errors.floor = "Please select a valid floor.";
   }
 
   const flatNumber = String(formData.flatNumber || "").trim();
-  if (!flatNumber) {
-    errors.flatNumber = "Flat number is required.";
-  } else if (flatNumber === "0" || Number(flatNumber) <= 0 || !FLAT_NUMBER_REGEX.test(flatNumber)) {
+  if (flatNumber && (flatNumber === "0" || Number(flatNumber) <= 0 || !FLAT_NUMBER_REGEX.test(flatNumber))) {
     errors.flatNumber = "Enter a valid flat number (e.g. 101, 402, A-12).";
   }
 
-  // 9. Complete Address
-  const address = String(formData.address || "").trim();
-  if (!address || address.length < 10) {
-    errors.address = "Complete address must be at least 10 characters.";
-  }
+  // 9. Complete Address (Optional — falls back to Area, City if left blank)
+  const fallbackAddress = [
+    flatNumber ? `Flat ${flatNumber}` : "",
+    floorNum >= 1 ? `Floor ${floorNum}` : "",
+    wing ? (wing.toLowerCase().startsWith("wing") ? wing : `Wing ${wing}`) : "",
+    baseSociety,
+    area,
+    city,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const address = String(formData.address || "").trim() || fallbackAddress;
 
   // 10. Delivery Societies Allocation
   const assignedSocieties =
@@ -182,7 +182,7 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
       area,
       baseSociety,
       wing,
-      floor: String(floorNum || "1"),
+      floor: rawFloor ? String(floorNum) : "",
       flatNumber,
       address,
       assignedSocieties,
