@@ -9,8 +9,16 @@ export default async function handler(req, res) {
     });
   }
 
+  const parsedUrl = new URL(req.url || "/", "http://localhost");
+  const pathFromUrl = parsedUrl.pathname.replace(/^\/api\/itpl\/?/, "");
   const rawPath = req.query?.path;
-  const segments = Array.isArray(rawPath) ? rawPath : rawPath ? [rawPath] : [];
+  const segments = pathFromUrl
+    ? pathFromUrl.split("/").filter(Boolean)
+    : Array.isArray(rawPath)
+      ? rawPath
+      : rawPath
+        ? [rawPath]
+        : [];
   if (segments.length === 0) {
     return res.status(400).json({
       success: false,
@@ -18,16 +26,9 @@ export default async function handler(req, res) {
     });
   }
 
-  const cleanSegments = segments.map((s) => encodeURIComponent(String(s))).join("/");
-  const queryParams = new URLSearchParams();
-  Object.entries(req.query || {}).forEach(([key, val]) => {
-    if (key === "path" || val === undefined || val === null || val === "") return;
-    if (Array.isArray(val)) {
-      val.forEach((v) => queryParams.append(key, String(v)));
-    } else {
-      queryParams.append(key, String(val));
-    }
-  });
+  const cleanSegments = segments.map((s) => encodeURIComponent(decodeURIComponent(String(s)))).join("/");
+  const queryParams = new URLSearchParams(parsedUrl.search);
+  queryParams.delete("path");
 
   const qs = queryParams.toString();
   const targetUrl = `${ITPL_BASE_URL}/${cleanSegments}${qs ? `?${qs}` : ""}`;
