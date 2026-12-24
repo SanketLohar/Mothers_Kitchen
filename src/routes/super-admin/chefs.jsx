@@ -79,12 +79,14 @@ import {
   validateChefForm,
   sanitizeMobileInput,
   formatAadharInput,
+  formatFssaiInput,
 } from "@/lib/validation";
 import {
   subscribeToChefs,
   createChef,
   updateChef,
   updateChefStatus,
+  clearChefPromotion,
   toggleAdminDeactivation,
   deleteChef,
   getNextUserId,
@@ -352,6 +354,10 @@ export function ChefManagementPage() {
     mobileNumber: "",
     photoUrl: "",
     idCardNumber: "",
+    fssaiNumber: "",
+    subscriptionStartDate: "",
+    subscriptionEndDate: "",
+    promotionPriority: "",
     city: "",
     area: "",
     baseSociety: "",
@@ -686,6 +692,10 @@ export function ChefManagementPage() {
     mobileNumber: "",
     photoUrl: "",
     idCardNumber: "",
+    fssaiNumber: "",
+    subscriptionStartDate: "",
+    subscriptionEndDate: "",
+    promotionPriority: "",
     city: "",
     area: "",
     baseSociety: "",
@@ -749,12 +759,16 @@ export function ChefManagementPage() {
     const isActive = isDeactivated ? false : (chef.isActive !== undefined ? Boolean(chef.isActive) : true);
 
     setFormData({
-      role: chef.role || "chef",
+      role: chef.role === "seller" || chef.role === "marketplace" ? "seller" : chef.chefType === "restaurant" ? "chef_restaurant" : "chef",
       fullName: toTitleCase(chef.fullName || chef.name || ""),
       email: chef.email || "",
       mobileNumber: sanitizeMobileInput(chef.mobileNumber || "") || chef.mobileNumber || "",
       photoUrl: chef.photoUrl || "",
       idCardNumber: formatAadharInput(chef.idCardNumber || chef.aadharNumber || ""),
+      fssaiNumber: formatFssaiInput(chef.fssaiNumber || ""),
+      subscriptionStartDate: chef.subscriptionStartDate || "",
+      subscriptionEndDate: chef.subscriptionEndDate || "",
+      promotionPriority: chef.promotionPriority ? String(chef.promotionPriority) : "",
       city: chefCity,
       area: chefArea,
       baseSociety: chefBaseSoc,
@@ -933,6 +947,27 @@ export function ChefManagementPage() {
     );
   };
 
+  const [priorityConflict, setPriorityConflict] = useState(null);
+
+  const areaPriorityOwners = useMemo(() => {
+    const cCity = String(formData.city || "").trim().toLowerCase();
+    const cArea = String(formData.area || "").trim().toLowerCase();
+    const map = {};
+    if (!cCity || !cArea) return map;
+    chefs.forEach((c) => {
+      if (c.role !== "chef" || c.chefType !== "restaurant") return;
+      const p = Number(c.promotionPriority);
+      if (![1, 2, 3].includes(p)) return;
+      if (
+        String(c.city || "").trim().toLowerCase() === cCity &&
+        String(c.area || "").trim().toLowerCase() === cArea
+      ) {
+        map[p] = c;
+      }
+    });
+    return map;
+  }, [chefs, formData.city, formData.area]);
+
   const handleSaveChef = async (e) => {
     e.preventDefault();
 
@@ -949,7 +984,6 @@ export function ChefManagementPage() {
     }
 
     setFormErrors({});
-    const isSeller = validation.normalized.role === "seller";
     if (
       isTerritoryLocked &&
       !isLocationInAdminTerritory(validation.normalized.city, validation.normalized.area)
@@ -959,6 +993,31 @@ export function ChefManagementPage() {
       );
       return;
     }
+
+    const chosenPriority =
+      formData.role === "chef_restaurant" && formData.promotionPriority
+        ? Number(formData.promotionPriority)
+        : null;
+    const currentOwner = chosenPriority ? areaPriorityOwners[chosenPriority] : null;
+    if (currentOwner && currentOwner.id !== editingChef?.id) {
+      setPriorityConflict({
+        existingChef: currentOwner,
+        newPriority: chosenPriority,
+      });
+      return;
+    }
+
+    await executeSaveChef(null);
+  };
+
+  const executeSaveChef = async (replaceConflictChef = null) => {
+    const validation = validateChefForm(formData, {
+      editingChef,
+      existingUsers: chefs,
+    });
+    if (!validation.isValid) return;
+
+    const isSeller = validation.normalized.role === "seller";
     const chefMob = validation.normalized.mobileNumber;
     const flatNumber = validation.normalized.flatNumber;
     const floor = validation.normalized.floor;
@@ -971,6 +1030,7 @@ export function ChefManagementPage() {
     const payload = {
       ...formData,
       role: isSeller ? "seller" : "chef",
+      chefType: validation.normalized.chefType,
       isDeactivatedByAdmin: isDeactivated,
       // When deactivated by admin, isActive MUST be false!
       isActive: isActive,
@@ -988,11 +1048,31 @@ export function ChefManagementPage() {
       street: toTitleCase(formData.street || ""),
       idCardNumber: validation.normalized.aadharDigits,
       aadharNumber: validation.normalized.aadharDigits,
+      fssaiNumber: validation.normalized.fssaiNumber,
+      subscriptionStartDate: validation.normalized.subscriptionStartDate,
+      subscriptionEndDate: validation.normalized.subscriptionEndDate,
+      promotionPriority: formData.role === "chef_restaurant" && formData.promotionPriority
+        ? Number(formData.promotionPriority)
+        : null,
+      isPromoted: formData.role === "chef_restaurant" && Boolean(formData.promotionPriority),
       assignedSocieties,
     };
 
     setIsSubmitting(true);
     try {
+      if (replaceConflictChef?.id) {
+        if (isFirebaseConfigured) {
+          await clearChefPromotion(replaceConflictChef.id);
+        } else {
+          setChefs((prev) =>
+            prev.map((c) =>
+              c.id === replaceConflictChef.id
+                ? { ...c, promotionPriority: null, isPromoted: false }
+                : c
+            )
+          );
+        }
+      }
       // If a new photo was selected (or photoUrl is local data/blob URL), compress to WebP & upload to Firebase Storage
       const shouldUploadPhoto = Boolean(
         pendingPhotoFile ||
@@ -1806,11 +1886,19 @@ export function ChefManagementPage() {
               <div>
                 <DialogTitle>
                   {editingChef
-                    ? isSellerRole(formData.role) ? "Edit Marketplace Seller Profile" : "Edit Chef Profile"
-                    : isSellerRole(formData.role) ? "Add Marketplace Seller & Provision Login" : "Add Chef & Provision Login"}
+                    ? isSellerRole(formData.role)
+                      ? "Edit Marketplace Seller Profile"
+                      : formData.role === "chef_restaurant"
+                        ? "Edit Restaurant Profile"
+                        : "Edit Chef Profile"
+                    : isSellerRole(formData.role)
+                      ? "Add Marketplace Seller & Provision Login"
+                      : formData.role === "chef_restaurant"
+                        ? "Add Restaurant & Provision Login"
+                        : "Add Chef & Provision Login"}
                 </DialogTitle>
                 <DialogDescription>
-                  Register a {isSellerRole(formData.role) ? "marketplace seller" : "cook"}, allocate deliverable societies from the society directory, and configure login credentials.
+                  Register a {isSellerRole(formData.role) ? "marketplace seller" : formData.role === "chef_restaurant" ? "restaurant" : "cook"}, allocate deliverable societies from the society directory, and configure login credentials.
                 </DialogDescription>
               </div>
               {editingChef && (
@@ -1838,14 +1926,32 @@ export function ChefManagementPage() {
                 User Role *
               </Label>
               <Select
-                value={isSellerRole(formData.role) ? "seller" : "chef"}
-                onValueChange={(val) => setFormData((prev) => ({ ...prev, role: val }))}
+                value={isSellerRole(formData.role) ? "seller" : formData.role === "chef_restaurant" ? "chef_restaurant" : "chef"}
+                onValueChange={(val) => {
+                  clearFieldError("fssaiNumber", "idCardNumber", "baseSociety", "wing", "floor", "flatNumber", "address", "subscriptionStartDate", "subscriptionEndDate");
+                  const todayStr = new Date().toISOString().slice(0, 10);
+                  const endStr = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                  setFormData((prev) => ({
+                    ...prev,
+                    role: val,
+                    ...(val === "chef_restaurant"
+                      ? {
+                          wing: "",
+                          floor: "",
+                          flatNumber: "",
+                          subscriptionStartDate: prev.subscriptionStartDate || todayStr,
+                          subscriptionEndDate: prev.subscriptionEndDate || endStr,
+                        }
+                      : {}),
+                  }));
+                }}
               >
                 <SelectTrigger id="userRole" className="w-full h-10 rounded-xl bg-card">
                   <SelectValue placeholder="Select User Role" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="chef">Chef (Home Cook)</SelectItem>
+                  <SelectItem value="chef_restaurant">Chef (Restaurant)</SelectItem>
                   <SelectItem value="seller">Seller (Marketplace / Products)</SelectItem>
                 </SelectContent>
               </Select>
@@ -1856,10 +1962,12 @@ export function ChefManagementPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="chefName">Full Name *</Label>
+                <Label htmlFor="chefName">
+                  {formData.role === "chef_restaurant" ? "Restaurant Name *" : "Full Name *"}
+                </Label>
                 <Input
                   id="chefName"
-                  placeholder="e.g. Sunita Patil"
+                  placeholder={formData.role === "chef_restaurant" ? "e.g. Annapurna Kitchen" : "e.g. Sunita Patil"}
                   value={formData.fullName}
                   onChange={(e) => {
                     clearFieldError("fullName");
@@ -1935,32 +2043,59 @@ export function ChefManagementPage() {
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="chefIdCard">Aadhar Card Number (12 Digits)</Label>
-                <Input
-                  id="chefIdCard"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={14}
-                  placeholder="e.g. 1234 5678 9012"
-                  value={formData.idCardNumber}
-                  onChange={(e) => {
-                    clearFieldError("idCardNumber");
-                    setFormData({ ...formData, idCardNumber: formatAadharInput(e.target.value) });
-                  }}
-                  className={formErrors.idCardNumber ? "border-destructive focus-visible:ring-destructive" : ""}
-                />
-                {formErrors.idCardNumber && (
-                  <p className="text-[11px] font-medium text-destructive">{formErrors.idCardNumber}</p>
-                )}
-              </div>
+              {isSellerRole(formData.role) ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="chefIdCard">Aadhar Card Number (12 Digits)</Label>
+                  <Input
+                    id="chefIdCard"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    placeholder="e.g. 1234 5678 9012"
+                    value={formData.idCardNumber}
+                    onChange={(e) => {
+                      clearFieldError("idCardNumber");
+                      setFormData({ ...formData, idCardNumber: formatAadharInput(e.target.value) });
+                    }}
+                    className={formErrors.idCardNumber ? "border-destructive focus-visible:ring-destructive" : ""}
+                  />
+                  {formErrors.idCardNumber && (
+                    <p className="text-[11px] font-medium text-destructive">{formErrors.idCardNumber}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label htmlFor="chefFssai">FSSAI License Number (14 Digits) *</Label>
+                  <Input
+                    id="chefFssai"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    placeholder="e.g. 11223344556677"
+                    value={formData.fssaiNumber || ""}
+                    onChange={(e) => {
+                      clearFieldError("fssaiNumber");
+                      setFormData({ ...formData, fssaiNumber: formatFssaiInput(e.target.value) });
+                    }}
+                    required
+                    className={`font-mono ${formErrors.fssaiNumber ? "border-destructive focus-visible:ring-destructive" : ""}`}
+                  />
+                  {formErrors.fssaiNumber && (
+                    <p className="text-[11px] font-medium text-destructive">{formErrors.fssaiNumber}</p>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Photo Upload Option with Live Preview (Mandatory) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-semibold">
-                  {isSellerRole(formData.role) ? "Seller / Store Photograph *" : "Chef Photograph *"}
+                  {isSellerRole(formData.role)
+                    ? "Seller / Store Photograph *"
+                    : formData.role === "chef_restaurant"
+                      ? "Restaurant Photograph *"
+                      : "Chef Photograph *"}
                 </Label>
                 <span className="text-[10px] text-destructive font-bold uppercase tracking-wider">
                   Mandatory for Registration
@@ -2134,11 +2269,87 @@ export function ChefManagementPage() {
                 </div>
               </div>
 
-              {/* Base Society & Separate Flat Number / Floor / Wing/Building Fields */}
+              {formData.role === "chef_restaurant" && (
+                <div className="space-y-3 p-3 rounded-xl bg-primary/5 border border-primary/20">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="subStartDate" className="text-xs font-semibold">
+                        Subscription Start Date *
+                      </Label>
+                      <Input
+                        id="subStartDate"
+                        type="date"
+                        value={formData.subscriptionStartDate || ""}
+                        onChange={(e) => {
+                          clearFieldError("subscriptionStartDate", "subscriptionEndDate");
+                          setFormData({ ...formData, subscriptionStartDate: e.target.value });
+                        }}
+                        className={`h-9 text-xs ${formErrors.subscriptionStartDate ? "border-destructive" : ""}`}
+                      />
+                      {formErrors.subscriptionStartDate && (
+                        <p className="text-[11px] font-medium text-destructive">{formErrors.subscriptionStartDate}</p>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="subEndDate" className="text-xs font-semibold">
+                        Subscription End Date *
+                      </Label>
+                      <Input
+                        id="subEndDate"
+                        type="date"
+                        value={formData.subscriptionEndDate || ""}
+                        onChange={(e) => {
+                          clearFieldError("subscriptionEndDate");
+                          setFormData({ ...formData, subscriptionEndDate: e.target.value });
+                        }}
+                        className={`h-9 text-xs ${formErrors.subscriptionEndDate ? "border-destructive" : ""}`}
+                      />
+                      {formErrors.subscriptionEndDate && (
+                        <p className="text-[11px] font-medium text-destructive">{formErrors.subscriptionEndDate}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="promoPriority" className="text-xs font-semibold">
+                      Promotion Priority (App Ranking)
+                    </Label>
+                    <Select
+                      value={formData.promotionPriority ? String(formData.promotionPriority) : "none"}
+                      onValueChange={(val) =>
+                        setFormData({ ...formData, promotionPriority: val === "none" ? "" : val })
+                      }
+                    >
+                      <SelectTrigger id="promoPriority" className="h-9 text-xs bg-card">
+                        <SelectValue placeholder="Normal (Not Promoted)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Normal (Not Promoted)</SelectItem>
+                        {[1, 2, 3].map((p) => {
+                          const owner = areaPriorityOwners[p];
+                          const statusLabel = !owner
+                            ? "(Available)"
+                            : owner.id === editingChef?.id
+                              ? "(Current)"
+                              : `(Currently: ${toTitleCase(owner.fullName)})`;
+                          return (
+                            <SelectItem key={p} value={String(p)}>
+                              Priority #{p} {statusLabel}
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+
+              {/* Base Society (All roles) & Wing/Floor/Flat (Hidden for Restaurants) */}
               <div className="space-y-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">
-                    {isSellerRole(formData.role) ? "Base Operating Society" : "Base Residence Society"}{" "}
+                    {isSellerRole(formData.role) || formData.role === "chef_restaurant"
+                      ? "Base Operating Society"
+                      : "Base Residence Society"}{" "}
                     <span className="text-muted-foreground font-normal">(Optional)</span>
                   </Label>
                   <Select
@@ -2163,8 +2374,8 @@ export function ChefManagementPage() {
                   )}
                 </div>
 
-                {/* Flat Number | Floor | Wing/Building Fields */}
-                {/* Wing/Building | Floor | Flat Number Fields (Hierarchy: Wing -> Floor -> Flat) */}
+                {/* Wing/Building | Floor | Flat Number Fields (Hidden for Restaurants) */}
+                {formData.role !== "chef_restaurant" && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {/* 1. Wing/Building : Dropdown from data stored under society option */}
                   <div className="space-y-1">
@@ -2236,12 +2447,19 @@ export function ChefManagementPage() {
                     )}
                   </div>
                 </div>
+                )}
               </div>
 
               {/* Formatted Complete Address Preview */}
               <div className="space-y-1 pt-1">
                 <Label htmlFor="chefAddress" className="text-xs text-muted-foreground font-semibold">
-                  Complete Address (Auto-Formatted) <span className="font-normal">(Optional)</span>
+                  {formData.role === "chef_restaurant" ? (
+                    "Full Restaurant Address *"
+                  ) : (
+                    <>
+                      Complete Address (Auto-Formatted) <span className="font-normal">(Optional)</span>
+                    </>
+                  )}
                 </Label>
                 <Input
                   id="chefAddress"
@@ -2594,14 +2812,67 @@ export function ChefManagementPage() {
                 {isSubmitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin mr-2" />
-                    {editingChef ? "Saving Profile..." : (isSellerRole(formData.role) ? "Registering Seller..." : "Registering Chef...")}
+                    {editingChef
+                      ? "Saving Profile..."
+                      : isSellerRole(formData.role)
+                        ? "Registering Seller..."
+                        : formData.role === "chef_restaurant"
+                          ? "Registering Restaurant..."
+                          : "Registering Chef..."}
                   </>
                 ) : (
-                  editingChef ? "Save Profile" : (isSellerRole(formData.role) ? "Register Marketplace Seller" : "Register Chef")
+                  editingChef
+                    ? "Save Profile"
+                    : isSellerRole(formData.role)
+                      ? "Register Marketplace Seller"
+                      : formData.role === "chef_restaurant"
+                        ? "Register Restaurant"
+                        : "Register Chef"
                 )}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Priority Conflict Confirmation Dialog */}
+      <Dialog open={Boolean(priorityConflict)} onOpenChange={(open) => !open && setPriorityConflict(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-amber-700">
+              <AlertTriangle className="size-5 shrink-0" />
+              Replace Priority #{priorityConflict?.newPriority} Restaurant?
+            </DialogTitle>
+            <DialogDescription className="pt-1">
+              <strong>{toTitleCase(priorityConflict?.existingChef?.fullName || "")}</strong> is already at{" "}
+              <strong>Priority #{priorityConflict?.newPriority}</strong> in{" "}
+              <strong>{toTitleCase(formData.area)}, {toTitleCase(formData.city)}</strong>.
+              <br />
+              Are you sure you want to change it? The previous restaurant will become{" "}
+              <strong>Normal (Not Promoted)</strong>, and other priorities will remain unchanged.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPriorityConflict(null)}
+              disabled={isSubmitting}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={isSubmitting}
+              onClick={async () => {
+                const target = priorityConflict?.existingChef;
+                setPriorityConflict(null);
+                await executeSaveChef(target);
+              }}
+            >
+              Confirm &amp; Replace
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -2668,7 +2939,9 @@ export function ChefManagementPage() {
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground font-normal">
-                  Aadhar / ID: {activeViewingChef?.aadharNumber || activeViewingChef?.idCardNumber || "—"}
+                  {isSellerRole(activeViewingChef?.role)
+                    ? `Aadhar / ID: ${activeViewingChef?.aadharNumber || activeViewingChef?.idCardNumber || "—"}`
+                    : `FSSAI License: ${activeViewingChef?.fssaiNumber || "—"}`}
                 </div>
                 {activeViewingChef?.photoUrl && (
                   <button
@@ -2736,9 +3009,33 @@ export function ChefManagementPage() {
             <div className="flex justify-between border-b pb-2">
               <span className="text-muted-foreground">User Role:</span>
               <Badge variant="outline" className="font-semibold text-xs capitalize">
-                {isSellerRole(activeViewingChef?.role) ? "Marketplace Seller" : "Chef"}
+                {isSellerRole(activeViewingChef?.role)
+                  ? "Marketplace Seller"
+                  : activeViewingChef?.chefType === "restaurant"
+                    ? "Chef (Restaurant)"
+                    : "Chef (Home Cook)"}
               </Badge>
             </div>
+            {activeViewingChef?.chefType === "restaurant" && (
+              <>
+                <div className="flex justify-between border-b pb-2">
+                  <span className="text-muted-foreground">Subscription Start Date:</span>
+                  <span className="font-semibold">{activeViewingChef?.subscriptionStartDate || "—"}</span>
+                </div>
+                <div className="flex justify-between border-b pb-2">
+                  <span className="text-muted-foreground">Subscription End Date:</span>
+                  <span className="font-semibold">{activeViewingChef?.subscriptionEndDate || "—"}</span>
+                </div>
+                <div className="flex justify-between border-b pb-2">
+                  <span className="text-muted-foreground">Promotion Priority:</span>
+                  <Badge variant={activeViewingChef?.promotionPriority ? "default" : "secondary"} className="text-xs">
+                    {activeViewingChef?.promotionPriority
+                      ? `Priority #${activeViewingChef.promotionPriority}${activeViewingChef?.area ? ` in ${toTitleCase(activeViewingChef.area)}` : ""}`
+                      : "Normal (Not Promoted)"}
+                  </Badge>
+                </div>
+              </>
+            )}
             <div className="flex justify-between border-b pb-2">
               <span className="text-muted-foreground">Mobile:</span>
               <span className="font-semibold">{activeViewingChef?.mobileNumber}</span>

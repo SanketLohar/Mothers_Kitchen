@@ -4,6 +4,7 @@ const NAME_REGEX = /^[A-Za-z\s.'-]+$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 const AADHAR_REGEX = /^\d{12}$/;
+const FSSAI_REGEX = /^\d{14}$/;
 const FLAT_NUMBER_REGEX = /^[A-Za-z0-9][A-Za-z0-9/-]{0,9}$/;
 const SOCIETY_CITY_REGEX = /^[A-Za-z\s.'-]+$/;
 const SOCIETY_AREA_REGEX = /^[A-Za-z0-9\s.,'&-]+$/;
@@ -39,26 +40,35 @@ export function sanitizeAadharDigits(value) {
 }
 
 /**
+ * Normalizes FSSAI license input to max 14 numeric digits.
+ */
+export function formatFssaiInput(value) {
+  return String(value || "").replace(/\D/g, "").slice(0, 14);
+}
+
+/**
  * Validates Add / Edit Chef or Marketplace Seller form fields.
  * Returns `{ isValid, errors, normalized }`.
  */
 export function validateChefForm(formData, { editingChef = null, existingUsers = [] } = {}) {
   const errors = {};
-  const roleLabel = formData.role === "seller" || formData.role === "marketplace" ? "Seller" : "Chef";
+  const isSeller = formData.role === "seller" || formData.role === "marketplace";
+  const isRestaurant = formData.role === "chef_restaurant";
+  const roleLabel = isSeller ? "Seller" : isRestaurant ? "Restaurant" : "Chef";
   const currentId = editingChef?.id;
 
-  // 1. Role
-  const normalizedRole =
-    formData.role === "seller" || formData.role === "marketplace" ? "seller" : "chef";
+  // 1. Role & Chef Type
+  const normalizedRole = isSeller ? "seller" : "chef";
+  const chefType = isSeller ? "" : isRestaurant ? "restaurant" : "home";
 
-  // 2. Full Name
+  // 2. Full Name / Restaurant Name
   const fullName = String(formData.fullName || "").trim();
   if (!fullName) {
-    errors.fullName = `${roleLabel} full name is required.`;
+    errors.fullName = `${isRestaurant ? "Restaurant" : `${roleLabel} full`} name is required.`;
   } else if (fullName.length < 2 || fullName.length > 60) {
-    errors.fullName = "Full name must be between 2 and 60 characters.";
+    errors.fullName = "Name must be between 2 and 60 characters.";
   } else if (!NAME_REGEX.test(fullName)) {
-    errors.fullName = "Full name can only contain letters, spaces, dots, hyphens, or apostrophes.";
+    errors.fullName = "Name can only contain letters, spaces, dots, hyphens, or apostrophes.";
   }
 
   // 3. Email ID (Optional, validated + same-role uniqueness checked if entered)
@@ -86,10 +96,28 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
     errors.mobileNumber = "Enter a valid 10-digit Indian mobile number starting with 6–9.";
   }
 
-  // 5. Aadhar Card Number (Optional; exact 12 digits, same-role uniqueness check)
+  // 5. FSSAI Number (Mandatory 14 digits for Chefs - Home & Restaurant) vs Aadhar (Optional 12 digits for Sellers)
   const rawIdCard = String(formData.idCardNumber || "").trim();
   const cleanAadhar = sanitizeAadharDigits(rawIdCard);
-  if (rawIdCard) {
+  const cleanFssai = formatFssaiInput(formData.fssaiNumber);
+
+  if (normalizedRole === "chef") {
+    if (!cleanFssai) {
+      errors.fssaiNumber = "FSSAI license number is mandatory (14 digits).";
+    } else if (!FSSAI_REGEX.test(cleanFssai)) {
+      errors.fssaiNumber = "FSSAI license number must be exactly 14 numeric digits.";
+    } else {
+      const dupFssai = existingUsers.find((u) => {
+        if (u.id === currentId) return false;
+        const uRole = u.role === "seller" || u.role === "marketplace" ? "seller" : "chef";
+        const existingFssai = formatFssaiInput(u.fssaiNumber);
+        return uRole === "chef" && existingFssai && existingFssai === cleanFssai;
+      });
+      if (dupFssai) {
+        errors.fssaiNumber = `This FSSAI number is already linked to ${dupFssai.fullName || dupFssai.id}.`;
+      }
+    }
+  } else if (rawIdCard) {
     if (!AADHAR_REGEX.test(cleanAadhar)) {
       errors.idCardNumber = "Aadhar Card number must be exactly 12 numeric digits.";
     } else {
@@ -118,21 +146,21 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
   if (!city) errors.city = "Please select a city.";
   if (!area) errors.area = "Please select an area.";
 
-  // 8. Wing, Floor, Flat Number (Optional; validate format only when filled)
-  const wing = String(formData.wing || "").trim();
+  // 8. Wing, Floor, Flat Number (Optional; omitted for Restaurants)
+  const wing = isRestaurant ? "" : String(formData.wing || "").trim();
 
-  const rawFloor = String(formData.floor || "").trim();
+  const rawFloor = isRestaurant ? "" : String(formData.floor || "").trim();
   const floorNum = rawFloor ? Number(rawFloor) : 0;
   if (rawFloor && (!Number.isInteger(floorNum) || floorNum < 1)) {
     errors.floor = "Please select a valid floor.";
   }
 
-  const flatNumber = String(formData.flatNumber || "").trim();
+  const flatNumber = isRestaurant ? "" : String(formData.flatNumber || "").trim();
   if (flatNumber && (flatNumber === "0" || Number(flatNumber) <= 0 || !FLAT_NUMBER_REGEX.test(flatNumber))) {
     errors.flatNumber = "Enter a valid flat number (e.g. 101, 402, A-12).";
   }
 
-  // 9. Complete Address (Optional — falls back to Area, City if left blank)
+  // 9. Complete Address (Required for Restaurants; optional fallback for Home Cook / Seller)
   const fallbackAddress = [
     flatNumber ? `Flat ${flatNumber}` : "",
     floorNum >= 1 ? `Floor ${floorNum}` : "",
@@ -143,7 +171,11 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
   ]
     .filter(Boolean)
     .join(", ");
-  const address = String(formData.address || "").trim() || fallbackAddress;
+  const rawAddress = String(formData.address || "").trim();
+  if (isRestaurant && rawAddress.length < 5) {
+    errors.address = "Please enter the full restaurant address.";
+  }
+  const address = rawAddress || fallbackAddress;
 
   // 10. Delivery Societies Allocation
   const assignedSocieties =
@@ -156,7 +188,22 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
     errors.assignedSocieties = "Select at least one delivery society.";
   }
 
-  // 11. Password
+  // 11. Subscription Dates (Mandatory for Restaurants)
+  const subscriptionStartDate = String(formData.subscriptionStartDate || "").trim();
+  const subscriptionEndDate = String(formData.subscriptionEndDate || "").trim();
+  if (isRestaurant) {
+    if (!subscriptionStartDate) {
+      errors.subscriptionStartDate = "Subscription start date is required.";
+    }
+    if (!subscriptionEndDate) {
+      errors.subscriptionEndDate = "Subscription end date is required.";
+    }
+    if (subscriptionStartDate && subscriptionEndDate && subscriptionEndDate < subscriptionStartDate) {
+      errors.subscriptionEndDate = "End date must be on or after start date.";
+    }
+  }
+
+  // 12. Password
   const rawPassword = String(formData.defaultPassword || "");
   const isMaskedEdit = Boolean(editingChef) && (!rawPassword.trim() || rawPassword === "••••••••");
   if (!isMaskedEdit) {
@@ -174,10 +221,14 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
     errors,
     normalized: {
       role: normalizedRole,
+      chefType,
       fullName: toTitleCase(fullName),
       email,
       mobileNumber: cleanMobile,
-      aadharDigits: cleanAadhar,
+      aadharDigits: normalizedRole === "seller" ? cleanAadhar : "",
+      fssaiNumber: normalizedRole === "chef" ? cleanFssai : "",
+      subscriptionStartDate: isRestaurant ? subscriptionStartDate : "",
+      subscriptionEndDate: isRestaurant ? subscriptionEndDate : "",
       city,
       area,
       baseSociety,

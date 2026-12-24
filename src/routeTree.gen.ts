@@ -15,10 +15,12 @@ import { Route as SuperAdminIndexRouteImport } from './routes/super-admin/index'
 import { Route as SuperAdminAdminsRouteImport } from './routes/super-admin/admins'
 import { Route as SuperAdminChefsRouteImport } from './routes/super-admin/chefs'
 import { Route as SuperAdminCustomersRouteImport } from './routes/super-admin/customers'
+import { Route as SuperAdminDeliveryPassesRouteImport } from './routes/super-admin/delivery-passes'
 import { Route as SuperAdminHighlightsRouteImport } from './routes/super-admin/highlights'
 import { Route as SuperAdminMarketingRouteImport } from './routes/super-admin/marketing'
 import { Route as SuperAdminReportsRouteImport } from './routes/super-admin/reports'
 import { Route as SuperAdminSocietyRouteImport } from './routes/super-admin/society'
+import { Route as SuperAdminSubscriptionsRouteImport } from './routes/super-admin/subscriptions'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -50,6 +52,12 @@ const SuperAdminCustomersRoute = SuperAdminCustomersRouteImport.update({
   path: '/super-admin/customers',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SuperAdminDeliveryPassesRoute =
+  SuperAdminDeliveryPassesRouteImport.update({
+    id: '/super-admin/delivery-passes',
+    path: '/super-admin/delivery-passes',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const SuperAdminHighlightsRoute = SuperAdminHighlightsRouteImport.update({
   id: '/super-admin/highlights',
   path: '/super-admin/highlights',
@@ -70,6 +78,11 @@ const SuperAdminSocietyRoute = SuperAdminSocietyRouteImport.update({
   path: '/super-admin/society',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SuperAdminSubscriptionsRoute = SuperAdminSubscriptionsRouteImport.update({
+  id: '/super-admin/subscriptions',
+  path: '/super-admin/subscriptions',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -77,10 +90,12 @@ export interface FileRoutesByFullPath {
   '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
+  '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
   '/super-admin/society': typeof SuperAdminSocietyRoute
+  '/super-admin/subscriptions': typeof SuperAdminSubscriptionsRoute
   '/super-admin/': typeof SuperAdminIndexRoute
 }
 export interface FileRoutesByTo {
@@ -89,10 +104,12 @@ export interface FileRoutesByTo {
   '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
+  '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
   '/super-admin/society': typeof SuperAdminSocietyRoute
+  '/super-admin/subscriptions': typeof SuperAdminSubscriptionsRoute
   '/super-admin': typeof SuperAdminIndexRoute
 }
 export interface FileRoutesById {
@@ -102,10 +119,12 @@ export interface FileRoutesById {
   '/super-admin/admins': typeof SuperAdminAdminsRoute
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
+  '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
   '/super-admin/society': typeof SuperAdminSocietyRoute
+  '/super-admin/subscriptions': typeof SuperAdminSubscriptionsRoute
   '/super-admin/': typeof SuperAdminIndexRoute
 }
 export interface FileRouteTypes {
@@ -116,10 +135,12 @@ export interface FileRouteTypes {
     | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
+    | '/super-admin/delivery-passes'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
     | '/super-admin/society'
+    | '/super-admin/subscriptions'
     | '/super-admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -128,10 +149,12 @@ export interface FileRouteTypes {
     | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
+    | '/super-admin/delivery-passes'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
     | '/super-admin/society'
+    | '/super-admin/subscriptions'
     | '/super-admin'
   id:
     | '__root__'
@@ -140,10 +163,12 @@ export interface FileRouteTypes {
     | '/super-admin/admins'
     | '/super-admin/chefs'
     | '/super-admin/customers'
+    | '/super-admin/delivery-passes'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
     | '/super-admin/society'
+    | '/super-admin/subscriptions'
     | '/super-admin/'
   fileRoutesById: FileRoutesById
 }
@@ -153,10 +178,12 @@ export interface RootRouteChildren {
   SuperAdminAdminsRoute: typeof SuperAdminAdminsRoute
   SuperAdminChefsRoute: typeof SuperAdminChefsRoute
   SuperAdminCustomersRoute: typeof SuperAdminCustomersRoute
+  SuperAdminDeliveryPassesRoute: typeof SuperAdminDeliveryPassesRoute
   SuperAdminHighlightsRoute: typeof SuperAdminHighlightsRoute
   SuperAdminMarketingRoute: typeof SuperAdminMarketingRoute
   SuperAdminReportsRoute: typeof SuperAdminReportsRoute
   SuperAdminSocietyRoute: typeof SuperAdminSocietyRoute
+  SuperAdminSubscriptionsRoute: typeof SuperAdminSubscriptionsRoute
   SuperAdminIndexRoute: typeof SuperAdminIndexRoute
 }
 
@@ -204,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SuperAdminCustomersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/super-admin/delivery-passes': {
+      id: '/super-admin/delivery-passes'
+      path: '/super-admin/delivery-passes'
+      fullPath: '/super-admin/delivery-passes'
+      preLoaderRoute: typeof SuperAdminDeliveryPassesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/super-admin/highlights': {
       id: '/super-admin/highlights'
       path: '/super-admin/highlights'
@@ -232,6 +266,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SuperAdminSocietyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/super-admin/subscriptions': {
+      id: '/super-admin/subscriptions'
+      path: '/super-admin/subscriptions'
+      fullPath: '/super-admin/subscriptions'
+      preLoaderRoute: typeof SuperAdminSubscriptionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -241,10 +282,12 @@ const rootRouteChildren: RootRouteChildren = {
   SuperAdminAdminsRoute: SuperAdminAdminsRoute,
   SuperAdminChefsRoute: SuperAdminChefsRoute,
   SuperAdminCustomersRoute: SuperAdminCustomersRoute,
+  SuperAdminDeliveryPassesRoute: SuperAdminDeliveryPassesRoute,
   SuperAdminHighlightsRoute: SuperAdminHighlightsRoute,
   SuperAdminMarketingRoute: SuperAdminMarketingRoute,
   SuperAdminReportsRoute: SuperAdminReportsRoute,
   SuperAdminSocietyRoute: SuperAdminSocietyRoute,
+  SuperAdminSubscriptionsRoute: SuperAdminSubscriptionsRoute,
   SuperAdminIndexRoute: SuperAdminIndexRoute,
 }
 export const routeTree = rootRouteImport

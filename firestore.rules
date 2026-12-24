@@ -119,6 +119,23 @@ service cloud.firestore {
       allow write: if isSuperAdmin() || isAuthenticated();
     }
 
+    // App Settings (e.g. delivery_config, restaurant_subscription_config)
+    match /app_settings/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    // Restaurant Subscriptions & Cycle History
+    match /restaurant_subscriptions/{restaurantId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+
+      match /history/{logId} {
+        allow read: if isAuthenticated();
+        allow write: if isSuperAdmin();
+      }
+    }
+
     match /{path=**}/marketplace_highlights/{highlightId} {
       allow read: if true;
       allow write: if isSuperAdmin() || isAuthenticated();

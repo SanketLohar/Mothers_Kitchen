@@ -17,6 +17,7 @@ import {
   isRecordOwnedByCurrentAdmin,
   isLocationInAdminTerritory,
 } from "@/lib/adminSession";
+import { upsertRestaurantSubscription } from "@/services/subscriptionService";
 
 const COLLECTION_NAME = "users";
 
@@ -352,6 +353,12 @@ export async function createChef(data) {
     id: userId,
     chefId: userId,
     role,
+    chefType: data.chefType || (role === "chef" ? "home" : ""),
+    fssaiNumber: data.fssaiNumber?.trim() || "",
+    subscriptionStartDate: data.subscriptionStartDate || "",
+    subscriptionEndDate: data.subscriptionEndDate || "",
+    promotionPriority: data.promotionPriority ? Number(data.promotionPriority) : null,
+    isPromoted: Boolean(data.promotionPriority),
     createdByAdminId: data.createdByAdminId || owner.uid || "",
     createdByAdminEmail: data.createdByAdminEmail || owner.email || "",
     fullName: data.fullName.trim(),
@@ -393,6 +400,14 @@ export async function createChef(data) {
   syncChefToSocieties(userId, userDocData, assignedSocieties, baseSociety).catch((syncErr) =>
     console.warn("Background syncChefToSocieties warning:", syncErr)
   );
+
+  if (userDocData.chefType === "restaurant") {
+    upsertRestaurantSubscription(userId, {
+      restaurantName: userDocData.fullName,
+      cycleStartDate: userDocData.subscriptionStartDate,
+      cycleEndDate: userDocData.subscriptionEndDate,
+    }).catch((subErr) => console.warn("Subscription init warning:", subErr));
+  }
 
   return { id: userId, ...userDocData };
 }
@@ -453,6 +468,12 @@ export async function updateChef(chefId, data) {
     fullName: data.fullName.trim(),
     name: data.fullName.trim(),
     role: data.role || "chef",
+    chefType: data.chefType || (data.role === "chef" ? "home" : ""),
+    fssaiNumber: data.fssaiNumber?.trim() || "",
+    subscriptionStartDate: data.subscriptionStartDate || "",
+    subscriptionEndDate: data.subscriptionEndDate || "",
+    promotionPriority: data.promotionPriority ? Number(data.promotionPriority) : null,
+    isPromoted: Boolean(data.promotionPriority),
     mobileNumber: data.mobileNumber.trim(),
     loginMobile: cleanMobile,
     email: data.email?.trim().toLowerCase() || "",
@@ -507,6 +528,24 @@ export async function updateChef(chefId, data) {
   syncChefToSocieties(chefId, updatePayload, assignedSocieties, baseSociety).catch((syncErr) =>
     console.warn("Background syncChefToSocieties update warning:", syncErr)
   );
+
+  if (updatePayload.chefType === "restaurant" && (updatePayload.subscriptionStartDate || updatePayload.subscriptionEndDate)) {
+    upsertRestaurantSubscription(chefId, {
+      restaurantName: updatePayload.fullName,
+      cycleStartDate: updatePayload.subscriptionStartDate,
+      cycleEndDate: updatePayload.subscriptionEndDate,
+    }).catch((subErr) => console.warn("Subscription update warning:", subErr));
+  }
+}
+
+export async function clearChefPromotion(chefId) {
+  if (!isFirebaseConfigured || !db || !chefId) return;
+  const docRef = doc(db, COLLECTION_NAME, chefId);
+  await updateDoc(docRef, {
+    promotionPriority: null,
+    isPromoted: false,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /**
