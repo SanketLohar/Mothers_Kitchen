@@ -375,11 +375,8 @@ export function ChefManagementPage() {
     if (!owner.isSuperAdmin) {
       return societiesList.filter((s) => isLocationInAdminTerritory(s.city, s.area, owner));
     }
-    if (editingChef?.createdByAdminId) {
-      return societiesList.filter((s) => s.createdByAdminId === editingChef.createdByAdminId);
-    }
-    return societiesList.filter((s) => isRecordOwnedByCurrentAdmin(s, owner));
-  }, [societiesList, editingChef]);
+    return societiesList;
+  }, [societiesList]);
 
   // Delivery Societies Allocation Filters
   const [assignFilterCity, setAssignFilterCity] = useState("all");
