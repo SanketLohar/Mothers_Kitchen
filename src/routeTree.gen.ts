@@ -16,6 +16,7 @@ import { Route as SuperAdminAdminsRouteImport } from './routes/super-admin/admin
 import { Route as SuperAdminChefsRouteImport } from './routes/super-admin/chefs'
 import { Route as SuperAdminCustomersRouteImport } from './routes/super-admin/customers'
 import { Route as SuperAdminDeliveryPassesRouteImport } from './routes/super-admin/delivery-passes'
+import { Route as SuperAdminFoodItemsRouteImport } from './routes/super-admin/food-items'
 import { Route as SuperAdminHighlightsRouteImport } from './routes/super-admin/highlights'
 import { Route as SuperAdminMarketingRouteImport } from './routes/super-admin/marketing'
 import { Route as SuperAdminReportsRouteImport } from './routes/super-admin/reports'
@@ -58,6 +59,11 @@ const SuperAdminDeliveryPassesRoute =
     path: '/super-admin/delivery-passes',
     getParentRoute: () => rootRouteImport,
   } as any)
+const SuperAdminFoodItemsRoute = SuperAdminFoodItemsRouteImport.update({
+  id: '/super-admin/food-items',
+  path: '/super-admin/food-items',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SuperAdminHighlightsRoute = SuperAdminHighlightsRouteImport.update({
   id: '/super-admin/highlights',
   path: '/super-admin/highlights',
@@ -91,6 +97,7 @@ export interface FileRoutesByFullPath {
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
+  '/super-admin/food-items': typeof SuperAdminFoodItemsRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
+  '/super-admin/food-items': typeof SuperAdminFoodItemsRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/super-admin/chefs': typeof SuperAdminChefsRoute
   '/super-admin/customers': typeof SuperAdminCustomersRoute
   '/super-admin/delivery-passes': typeof SuperAdminDeliveryPassesRoute
+  '/super-admin/food-items': typeof SuperAdminFoodItemsRoute
   '/super-admin/highlights': typeof SuperAdminHighlightsRoute
   '/super-admin/marketing': typeof SuperAdminMarketingRoute
   '/super-admin/reports': typeof SuperAdminReportsRoute
@@ -136,6 +145,7 @@ export interface FileRouteTypes {
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/delivery-passes'
+    | '/super-admin/food-items'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
@@ -150,6 +160,7 @@ export interface FileRouteTypes {
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/delivery-passes'
+    | '/super-admin/food-items'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
@@ -164,6 +175,7 @@ export interface FileRouteTypes {
     | '/super-admin/chefs'
     | '/super-admin/customers'
     | '/super-admin/delivery-passes'
+    | '/super-admin/food-items'
     | '/super-admin/highlights'
     | '/super-admin/marketing'
     | '/super-admin/reports'
@@ -179,6 +191,7 @@ export interface RootRouteChildren {
   SuperAdminChefsRoute: typeof SuperAdminChefsRoute
   SuperAdminCustomersRoute: typeof SuperAdminCustomersRoute
   SuperAdminDeliveryPassesRoute: typeof SuperAdminDeliveryPassesRoute
+  SuperAdminFoodItemsRoute: typeof SuperAdminFoodItemsRoute
   SuperAdminHighlightsRoute: typeof SuperAdminHighlightsRoute
   SuperAdminMarketingRoute: typeof SuperAdminMarketingRoute
   SuperAdminReportsRoute: typeof SuperAdminReportsRoute
@@ -238,6 +251,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SuperAdminDeliveryPassesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/super-admin/food-items': {
+      id: '/super-admin/food-items'
+      path: '/super-admin/food-items'
+      fullPath: '/super-admin/food-items'
+      preLoaderRoute: typeof SuperAdminFoodItemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/super-admin/highlights': {
       id: '/super-admin/highlights'
       path: '/super-admin/highlights'
@@ -283,6 +303,7 @@ const rootRouteChildren: RootRouteChildren = {
   SuperAdminChefsRoute: SuperAdminChefsRoute,
   SuperAdminCustomersRoute: SuperAdminCustomersRoute,
   SuperAdminDeliveryPassesRoute: SuperAdminDeliveryPassesRoute,
+  SuperAdminFoodItemsRoute: SuperAdminFoodItemsRoute,
   SuperAdminHighlightsRoute: SuperAdminHighlightsRoute,
   SuperAdminMarketingRoute: SuperAdminMarketingRoute,
   SuperAdminReportsRoute: SuperAdminReportsRoute,

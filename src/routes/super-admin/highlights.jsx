@@ -458,12 +458,16 @@ export function HighlightsPage() {
 
   // Owned societies system-wide that have uploaded or live highlights in active section
   const societiesWithHighlights = useMemo(() => {
-    const configuredIds = Object.keys(configuredSocietiesMap);
+    const mergedMap = { ...configuredSocietiesMap };
+    if (selectedSocietyId && Array.isArray(societyHighlights) && societyHighlights.some((x) => x.imageUrl || x.title)) {
+      mergedMap[selectedSocietyId] = societyHighlights;
+    }
+    const configuredIds = Object.keys(mergedMap);
     return configuredIds
       .map((socId) => {
         const matchingSoc = societiesList.find((s) => s.id === socId || s.name === socId);
         if (!matchingSoc) return null;
-        const slots = configuredSocietiesMap[socId] || [];
+        const slots = mergedMap[socId] || [];
         const liveSlots = slots.filter((x) => x.isActive && x.imageUrl);
         const uploadedSlots = slots.filter((x) => x.imageUrl || x.title);
 
@@ -485,7 +489,7 @@ export function HighlightsPage() {
         }
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [societiesList, configuredSocietiesMap]);
+  }, [societiesList, configuredSocietiesMap, selectedSocietyId, societyHighlights]);
 
   // Distinct areas for Quick-Access Bar filtered by quickFilterCity
   const quickFilterAvailableAreas = useMemo(() => {

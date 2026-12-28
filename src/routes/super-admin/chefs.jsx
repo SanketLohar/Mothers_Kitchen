@@ -155,6 +155,7 @@ function ChefAvatar({ photoUrl, name, role = "chef", size = "size-11", textSize 
  */
 function formatChefAddress(chef) {
   if (!chef) return "—";
+  if (typeof chef.address === "string" && chef.address.trim()) return chef.address.trim();
   const parts = [];
   if (chef.flatNumber) parts.push(`Flat ${chef.flatNumber}`);
   if (chef.floor) parts.push(`Floor ${chef.floor}`);
@@ -162,8 +163,7 @@ function formatChefAddress(chef) {
   if (chef.baseSociety) parts.push(toTitleCase(chef.baseSociety));
   if (chef.area) parts.push(toTitleCase(chef.area));
   if (chef.city) parts.push(toTitleCase(chef.city));
-  if (parts.length >= 2) return parts.join(", ");
-  if (typeof chef.address === "string" && chef.address.trim()) return chef.address;
+  if (parts.length > 0) return parts.join(", ");
   if (typeof chef.address === "object" && chef.address !== null) {
     const addrParts = [
       chef.address.flatNumber ? `Flat ${chef.address.flatNumber}` : "",

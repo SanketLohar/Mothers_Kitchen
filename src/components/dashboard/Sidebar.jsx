@@ -13,6 +13,7 @@ import {
   CookingPot,
   Truck,
   CreditCard,
+  UtensilsCrossed,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -40,6 +41,7 @@ export function Sidebar({ className, session: propSession }) {
   const navItems = isSuper
     ? [
         ...baseNavItems,
+        { to: "/super-admin/food-items", label: "Food Items", icon: UtensilsCrossed },
         { to: "/super-admin/delivery-passes", label: "Delivery & Passes", icon: Truck },
         { to: "/super-admin/subscriptions", label: "Subscriptions", icon: CreditCard },
         { to: "/super-admin/admins", label: "Admin Management", icon: ShieldCheck },
