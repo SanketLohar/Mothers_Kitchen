@@ -63,27 +63,6 @@ export function subscribeToCategories(callback) {
   );
 }
 
-const migratedFoodItemIds = new Set();
-
-async function migrateStaticImageToStorage(docRef, itemId, staticUrl) {
-  if (!isFirebaseConfigured || !storage || migratedFoodItemIds.has(itemId)) return;
-  migratedFoodItemIds.add(itemId);
-  try {
-    const res = await fetch(staticUrl);
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const storageRef = ref(storage, `food_items/${itemId}_${Date.now()}.jpg`);
-    await uploadBytes(storageRef, blob);
-    const downloadUrl = await getDownloadURL(storageRef);
-    await updateDoc(docRef, {
-      imageUrl: downloadUrl,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    console.warn(`Auto-migrate image to storage skipped for ${itemId}:`, err);
-  }
-}
-
 export function subscribeToPreloadedFoodItems(callback) {
   if (!isFirebaseConfigured || !db) {
     callback([]);
@@ -96,38 +75,13 @@ export function subscribeToPreloadedFoodItems(callback) {
       const list = snap.docs
         .map((d) => {
           const raw = d.data() || {};
-          let img = raw.imageUrl || raw.image || raw.photoUrl || raw.thumbnailUrl || "";
-          if (typeof img === "string" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/food-items\//i.test(img)) {
-            const rel = img.replace(/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, "");
-            img = rel;
-            if (typeof window !== "undefined" && window.location.protocol === "https:") {
-              img = `${window.location.origin}${rel}`;
-            }
-          }
-          if (
-            typeof img === "string" &&
-            (img.startsWith("/food-items/") || img.includes("/food-items/")) &&
-            !img.includes("firebasestorage.googleapis.com")
-          ) {
-            const fetchUrl =
-              img.startsWith("http") || typeof window === "undefined"
-                ? img
-                : `${window.location.origin}${img}`;
-            migrateStaticImageToStorage(d.ref, d.id, fetchUrl);
-          } else if (!img) {
-            const dishKey = String(raw.name || raw.itemName || raw.title || "").trim().toLowerCase();
-            const mappedRel = STUDIO_IMAGE_BY_DISH_NAME[dishKey];
-            if (mappedRel && typeof window !== "undefined") {
-              migrateStaticImageToStorage(d.ref, d.id, `${window.location.origin}${mappedRel}`);
-            }
-          }
           return {
             ...raw,
             id: d.id,
             rawName: raw.name || "",
             name: raw.name || raw.itemName || raw.title || raw.dishName || raw.label || d.id,
             description: raw.description || raw.desc || "",
-            imageUrl: img,
+            imageUrl: raw.imageUrl || raw.image || raw.photoUrl || raw.thumbnailUrl || "",
             defaultPrice: Number(raw.defaultPrice ?? raw.price ?? raw.rate ?? 0),
           };
         })

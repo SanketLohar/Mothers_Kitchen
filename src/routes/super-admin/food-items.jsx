@@ -53,8 +53,6 @@ import {
   createPreloadedFoodItem,
   updatePreloadedFoodItem,
   deletePreloadedFoodItem,
-  seedTraditionalFoodItems,
-  autoFillStudioImages,
 } from "@/services/foodCatalogService";
 
 export const Route = createFileRoute("/super-admin/food-items")({
@@ -81,8 +79,6 @@ function FoodItemsPage() {
   const [formData, setFormData] = useState({ ...INITIAL_ITEM_FORM });
   const [pendingImageFile, setPendingImageFile] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isSeeding, setIsSeeding] = useState(false);
-  const [isFillingImages, setIsFillingImages] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
 
