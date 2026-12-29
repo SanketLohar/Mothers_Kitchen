@@ -63,6 +63,27 @@ export function subscribeToCategories(callback) {
   );
 }
 
+const migratedFoodItemIds = new Set();
+
+async function migrateStaticImageToStorage(docRef, itemId, staticUrl) {
+  if (!isFirebaseConfigured || !storage || migratedFoodItemIds.has(itemId)) return;
+  migratedFoodItemIds.add(itemId);
+  try {
+    const res = await fetch(staticUrl);
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const storageRef = ref(storage, `food_items/${itemId}_${Date.now()}.jpg`);
+    await uploadBytes(storageRef, blob);
+    const downloadUrl = await getDownloadURL(storageRef);
+    await updateDoc(docRef, {
+      imageUrl: downloadUrl,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn(`Auto-migrate image to storage skipped for ${itemId}:`, err);
+  }
+}
+
 export function subscribeToPreloadedFoodItems(callback) {
   if (!isFirebaseConfigured || !db) {
     callback([]);
@@ -80,10 +101,19 @@ export function subscribeToPreloadedFoodItems(callback) {
             const rel = img.replace(/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, "");
             img = rel;
             if (typeof window !== "undefined" && window.location.protocol === "https:") {
-              const httpsUrl = `${window.location.origin}${rel}`;
-              img = httpsUrl;
-              updateDoc(d.ref, { imageUrl: httpsUrl }).catch(() => {});
+              img = `${window.location.origin}${rel}`;
             }
+          }
+          if (
+            typeof img === "string" &&
+            (img.startsWith("/food-items/") || img.includes("/food-items/")) &&
+            !img.includes("firebasestorage.googleapis.com")
+          ) {
+            const fetchUrl =
+              img.startsWith("http") || typeof window === "undefined"
+                ? img
+                : `${window.location.origin}${img}`;
+            migrateStaticImageToStorage(d.ref, d.id, fetchUrl);
           }
           return {
             ...raw,
