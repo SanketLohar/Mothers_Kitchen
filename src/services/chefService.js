@@ -192,7 +192,8 @@ export function subscribeToChefs(callback, onError, options = {}) {
  */
 export async function getNextUserId(role = "chef") {
   const isSeller = role === "seller" || role === "marketplace";
-  const prefix = isSeller ? "SELLER" : "CHEF";
+  const isDelivery = role === "delivery";
+  const prefix = isSeller ? "SELLER" : isDelivery ? "DELIVERY" : "CHEF";
 
   if (!isFirebaseConfigured || !db) {
     return `${prefix}_001`;
@@ -324,7 +325,12 @@ export async function createChef(data) {
     throw new Error("Base64 photos cannot be saved directly to Firestore. Please upload to Cloud Storage.");
   }
 
-  const role = data.role === "marketplace" ? "seller" : (data.role || "chef");
+  const role =
+    data.role === "marketplace"
+      ? "seller"
+      : data.role === "delivery"
+        ? "delivery"
+        : data.role || "chef";
   const owner = getCurrentAdminOwner();
   if (!owner.isSuperAdmin && !isLocationInAdminTerritory(data.city, data.area, owner)) {
     throw new Error(
@@ -353,7 +359,7 @@ export async function createChef(data) {
     id: userId,
     chefId: userId,
     role,
-    chefType: data.chefType || (role === "chef" ? "home" : ""),
+    chefType: role === "chef" ? (data.chefType || "home") : "",
     fssaiNumber: data.fssaiNumber?.trim() || "",
     subscriptionStartDate: data.subscriptionStartDate || "",
     subscriptionEndDate: data.subscriptionEndDate || "",
@@ -468,7 +474,7 @@ export async function updateChef(chefId, data) {
     fullName: data.fullName.trim(),
     name: data.fullName.trim(),
     role: data.role || "chef",
-    chefType: data.chefType || (data.role === "chef" ? "home" : ""),
+    chefType: data.role === "chef" ? (data.chefType || "home") : "",
     fssaiNumber: data.fssaiNumber?.trim() || "",
     subscriptionStartDate: data.subscriptionStartDate || "",
     subscriptionEndDate: data.subscriptionEndDate || "",

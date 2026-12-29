@@ -26,6 +26,7 @@ import {
   ExternalLink,
   X,
   Store,
+  Truck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,6 +111,7 @@ export const Route = createFileRoute("/super-admin/chefs")({
 });
 
 export const isSellerRole = (role) => role === "seller" || role === "marketplace";
+export const isDeliveryRole = (role) => role === "delivery";
 
 function ChefAvatar({ photoUrl, name, role = "chef", size = "size-11", textSize = "text-xs", onClick, className = "" }) {
   const [hasError, setHasError] = useState(false);
@@ -756,7 +758,13 @@ export function ChefManagementPage() {
     const isActive = isDeactivated ? false : (chef.isActive !== undefined ? Boolean(chef.isActive) : true);
 
     setFormData({
-      role: chef.role === "seller" || chef.role === "marketplace" ? "seller" : chef.chefType === "restaurant" ? "chef_restaurant" : "chef",
+      role: chef.role === "seller" || chef.role === "marketplace"
+        ? "seller"
+        : chef.role === "delivery"
+          ? "delivery"
+          : chef.chefType === "restaurant"
+            ? "chef_restaurant"
+            : "chef",
       fullName: toTitleCase(chef.fullName || chef.name || ""),
       email: chef.email || "",
       mobileNumber: sanitizeMobileInput(chef.mobileNumber || "") || chef.mobileNumber || "",
@@ -1015,6 +1023,7 @@ export function ChefManagementPage() {
     if (!validation.isValid) return;
 
     const isSeller = validation.normalized.role === "seller";
+    const isDelivery = validation.normalized.role === "delivery";
     const chefMob = validation.normalized.mobileNumber;
     const flatNumber = validation.normalized.flatNumber;
     const floor = validation.normalized.floor;
@@ -1026,7 +1035,7 @@ export function ChefManagementPage() {
 
     const payload = {
       ...formData,
-      role: isSeller ? "seller" : "chef",
+      role: isSeller ? "seller" : isDelivery ? "delivery" : "chef",
       chefType: validation.normalized.chefType,
       isDeactivatedByAdmin: isDeactivated,
       // When deactivated by admin, isActive MUST be false!
@@ -1319,7 +1328,12 @@ export function ChefManagementPage() {
 
       // Filter by role tab (Chefs vs Marketplace)
       const userRole = c.role || "chef";
-      const matchesRole = activeRoleTab === "marketplace" ? isSellerRole(userRole) : !isSellerRole(userRole);
+      const matchesRole =
+        activeRoleTab === "marketplace"
+          ? isSellerRole(userRole)
+          : activeRoleTab === "delivery"
+            ? isDeliveryRole(userRole)
+            : !isSellerRole(userRole) && !isDeliveryRole(userRole);
       if (!matchesRole) return false;
 
       return matchesSearch && matchesStatus && matchesCity && matchesArea && matchesBaseSociety && matchesDeliveringSociety;
@@ -1370,7 +1384,7 @@ export function ChefManagementPage() {
             variant={activeRoleTab === "chef" ? "default" : "secondary"}
             className="text-xs px-2 py-0.5"
           >
-            {scopedChefs.filter((c) => !isSellerRole(c.role)).length}
+            {scopedChefs.filter((c) => !isSellerRole(c.role) && !isDeliveryRole(c.role)).length}
           </Badge>
         </button>
         <button
@@ -1392,6 +1406,27 @@ export function ChefManagementPage() {
             className="text-xs px-2 py-0.5"
           >
             {scopedChefs.filter((c) => isSellerRole(c.role)).length}
+          </Badge>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveRoleTab("delivery");
+            setCurrentPage(1);
+          }}
+          className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            activeRoleTab === "delivery"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Truck className="size-4" />
+          <span>Delivery Agents</span>
+          <Badge
+            variant={activeRoleTab === "delivery" ? "default" : "secondary"}
+            className="text-xs px-2 py-0.5"
+          >
+            {scopedChefs.filter((c) => isDeliveryRole(c.role)).length}
           </Badge>
         </button>
       </div>
@@ -1923,7 +1958,15 @@ export function ChefManagementPage() {
                 User Role *
               </Label>
               <Select
-                value={isSellerRole(formData.role) ? "seller" : formData.role === "chef_restaurant" ? "chef_restaurant" : "chef"}
+                value={
+                  isSellerRole(formData.role)
+                    ? "seller"
+                    : isDeliveryRole(formData.role)
+                      ? "delivery"
+                      : formData.role === "chef_restaurant"
+                        ? "chef_restaurant"
+                        : "chef"
+                }
                 onValueChange={(val) => {
                   clearFieldError("fssaiNumber", "idCardNumber", "baseSociety", "wing", "floor", "flatNumber", "address", "subscriptionStartDate", "subscriptionEndDate");
                   const todayStr = new Date().toISOString().slice(0, 10);
@@ -1950,6 +1993,7 @@ export function ChefManagementPage() {
                   <SelectItem value="chef">Chef (Home Cook)</SelectItem>
                   <SelectItem value="chef_restaurant">Chef (Restaurant)</SelectItem>
                   <SelectItem value="seller">Seller (Marketplace / Products)</SelectItem>
+                  <SelectItem value="delivery">Delivery Agent</SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
@@ -2040,7 +2084,7 @@ export function ChefManagementPage() {
                 )}
               </div>
 
-              {isSellerRole(formData.role) ? (
+              {isSellerRole(formData.role) || isDeliveryRole(formData.role) ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="chefIdCard">Aadhar Card Number (12 Digits)</Label>
                   <Input
@@ -2090,9 +2134,11 @@ export function ChefManagementPage() {
                 <Label className="text-xs font-semibold">
                   {isSellerRole(formData.role)
                     ? "Seller / Store Photograph *"
-                    : formData.role === "chef_restaurant"
-                      ? "Restaurant Photograph *"
-                      : "Chef Photograph *"}
+                    : isDeliveryRole(formData.role)
+                      ? "Delivery Agent Photograph *"
+                      : formData.role === "chef_restaurant"
+                        ? "Restaurant Photograph *"
+                        : "Chef Photograph *"}
                 </Label>
                 <span className="text-[10px] text-destructive font-bold uppercase tracking-wider">
                   Mandatory for Registration
@@ -2822,9 +2868,11 @@ export function ChefManagementPage() {
                     ? "Save Profile"
                     : isSellerRole(formData.role)
                       ? "Register Marketplace Seller"
-                      : formData.role === "chef_restaurant"
-                        ? "Register Restaurant"
-                        : "Register Chef"
+                      : isDeliveryRole(formData.role)
+                        ? "Register Delivery Agent"
+                        : formData.role === "chef_restaurant"
+                          ? "Register Restaurant"
+                          : "Register Chef"
                 )}
               </Button>
             </DialogFooter>

@@ -53,13 +53,20 @@ export function formatFssaiInput(value) {
 export function validateChefForm(formData, { editingChef = null, existingUsers = [] } = {}) {
   const errors = {};
   const isSeller = formData.role === "seller" || formData.role === "marketplace";
+  const isDelivery = formData.role === "delivery";
   const isRestaurant = formData.role === "chef_restaurant";
-  const roleLabel = isSeller ? "Seller" : isRestaurant ? "Restaurant" : "Chef";
+  const roleLabel = isSeller
+    ? "Seller"
+    : isDelivery
+      ? "Delivery Agent"
+      : isRestaurant
+        ? "Restaurant"
+        : "Chef";
   const currentId = editingChef?.id;
 
   // 1. Role & Chef Type
-  const normalizedRole = isSeller ? "seller" : "chef";
-  const chefType = isSeller ? "" : isRestaurant ? "restaurant" : "home";
+  const normalizedRole = isSeller ? "seller" : isDelivery ? "delivery" : "chef";
+  const chefType = isSeller || isDelivery ? "" : isRestaurant ? "restaurant" : "home";
 
   // 2. Full Name / Restaurant Name
   const fullName = String(formData.fullName || "").trim();
@@ -225,7 +232,7 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
       fullName: toTitleCase(fullName),
       email,
       mobileNumber: cleanMobile,
-      aadharDigits: normalizedRole === "seller" ? cleanAadhar : "",
+      aadharDigits: normalizedRole === "seller" || normalizedRole === "delivery" ? cleanAadhar : "",
       fssaiNumber: normalizedRole === "chef" ? cleanFssai : "",
       subscriptionStartDate: isRestaurant ? subscriptionStartDate : "",
       subscriptionEndDate: isRestaurant ? subscriptionEndDate : "",
