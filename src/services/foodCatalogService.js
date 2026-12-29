@@ -75,13 +75,23 @@ export function subscribeToPreloadedFoodItems(callback) {
       const list = snap.docs
         .map((d) => {
           const raw = d.data() || {};
+          let img = raw.imageUrl || raw.image || raw.photoUrl || raw.thumbnailUrl || "";
+          if (typeof img === "string" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/food-items\//i.test(img)) {
+            const rel = img.replace(/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, "");
+            img = rel;
+            if (typeof window !== "undefined" && window.location.protocol === "https:") {
+              const httpsUrl = `${window.location.origin}${rel}`;
+              img = httpsUrl;
+              updateDoc(d.ref, { imageUrl: httpsUrl }).catch(() => {});
+            }
+          }
           return {
             ...raw,
             id: d.id,
             rawName: raw.name || "",
             name: raw.name || raw.itemName || raw.title || raw.dishName || raw.label || d.id,
             description: raw.description || raw.desc || "",
-            imageUrl: raw.imageUrl || raw.image || raw.photoUrl || raw.thumbnailUrl || "",
+            imageUrl: img,
             defaultPrice: Number(raw.defaultPrice ?? raw.price ?? raw.rate ?? 0),
           };
         })
