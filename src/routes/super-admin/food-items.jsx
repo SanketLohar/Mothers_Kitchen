@@ -11,6 +11,7 @@ import {
   Loader2,
   Image as ImageIcon,
   Sparkles,
+  Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,6 +84,7 @@ function FoodItemsPage() {
   const [isSeeding, setIsSeeding] = useState(false);
   const [isFillingImages, setIsFillingImages] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [previewImage, setPreviewImage] = useState(null);
 
   useEffect(() => {
     const unsubCats = subscribeToCategories((list) => setCategories(list));
@@ -346,11 +348,24 @@ function FoodItemsPage() {
                     <TableCell>
                       <div className="flex items-center gap-3">
                         {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={item.name}
-                            className="size-11 rounded-lg object-cover border shrink-0"
-                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewImage({
+                                url: item.imageUrl,
+                                title: item.name,
+                                subtitle: categoryMap.get(item.categoryId) || item.categoryId,
+                              })
+                            }
+                            className="shrink-0 rounded-lg overflow-hidden border hover:ring-2 hover:ring-primary transition-all cursor-pointer"
+                            title="View full image"
+                          >
+                            <img
+                              src={item.imageUrl}
+                              alt={item.name}
+                              className="size-11 object-cover"
+                            />
+                          </button>
                         ) : (
                           <div className="size-11 rounded-lg bg-muted flex items-center justify-center border shrink-0">
                             <ImageIcon className="size-4 text-muted-foreground" />
@@ -485,13 +500,26 @@ function FoodItemsPage() {
 
             <div className="space-y-1.5">
               <Label>Dish Image *</Label>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 {formData.imageUrl && (
-                  <img
-                    src={formData.imageUrl}
-                    alt="Preview"
-                    className="size-16 rounded-xl object-cover border shrink-0"
-                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewImage({
+                        url: formData.imageUrl,
+                        title: formData.name || "Dish Image",
+                        subtitle: categoryMap.get(formData.categoryId) || formData.categoryId,
+                      })
+                    }
+                    className="rounded-xl overflow-hidden border hover:ring-2 hover:ring-primary transition-all cursor-pointer shrink-0"
+                    title="View full image"
+                  >
+                    <img
+                      src={formData.imageUrl}
+                      alt="Preview"
+                      className="size-16 object-cover"
+                    />
+                  </button>
                 )}
                 <label className="cursor-pointer">
                   <input
@@ -505,6 +533,24 @@ function FoodItemsPage() {
                     {formData.imageUrl ? "Change Image" : "Upload Image"}
                   </Button>
                 </label>
+                {formData.imageUrl && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      setPreviewImage({
+                        url: formData.imageUrl,
+                        title: formData.name || "Dish Image",
+                        subtitle: categoryMap.get(formData.categoryId) || formData.categoryId,
+                      })
+                    }
+                    className="gap-1.5"
+                  >
+                    <Eye className="size-4 text-primary" />
+                    Inspect Full Photo
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -526,6 +572,30 @@ function FoodItemsPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Full Image Preview Dialog */}
+      <Dialog open={Boolean(previewImage)} onOpenChange={(open) => !open && setPreviewImage(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">{previewImage?.title}</DialogTitle>
+            <DialogDescription>{previewImage?.subtitle}</DialogDescription>
+          </DialogHeader>
+          <div className="rounded-xl overflow-hidden border bg-muted/30 flex items-center justify-center">
+            {previewImage?.url && (
+              <img
+                src={previewImage.url}
+                alt={previewImage.title}
+                className="w-full max-h-[65vh] object-contain"
+              />
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setPreviewImage(null)}>
+              Close
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
