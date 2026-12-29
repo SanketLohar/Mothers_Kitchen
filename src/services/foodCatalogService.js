@@ -114,6 +114,12 @@ export function subscribeToPreloadedFoodItems(callback) {
                 ? img
                 : `${window.location.origin}${img}`;
             migrateStaticImageToStorage(d.ref, d.id, fetchUrl);
+          } else if (!img) {
+            const dishKey = String(raw.name || raw.itemName || raw.title || "").trim().toLowerCase();
+            const mappedRel = STUDIO_IMAGE_BY_DISH_NAME[dishKey];
+            if (mappedRel && typeof window !== "undefined") {
+              migrateStaticImageToStorage(d.ref, d.id, `${window.location.origin}${mappedRel}`);
+            }
           }
           return {
             ...raw,
@@ -318,6 +324,24 @@ export const STUDIO_IMAGE_BY_DISH_NAME = {
   "roti sabzi combo": "/food-items/roti_sabzi_combo.jpg",
   "masala chai": "/food-items/masala_chai.jpg",
   "vada pav": "/food-items/vada_pav.jpg",
+  "punjabi samosa": "/food-items/punjabi_samosa.jpg",
+  "kanda bhaji": "/food-items/kanda_bhaji.jpg",
+  "khaman dhokla": "/food-items/khaman_dhokla.jpg",
+  "sweet lassi": "/food-items/sweet_lassi.jpg",
+  "masala chaas": "/food-items/masala_chaas.jpg",
+  "gulab jamun": "/food-items/gulab_jamun.jpg",
+  "gajar halwa": "/food-items/gajar_halwa.jpg",
+  "veg pulao": "/food-items/veg_pulao.jpg",
+  "paneer butter masala": "/food-items/paneer_butter_masala.jpg",
+  "palak paneer": "/food-items/palak_paneer.jpg",
+  "mix veg curry": "/food-items/mix_veg_curry.jpg",
+  "homestyle chicken curry": "/food-items/homestyle_chicken_curry.jpg",
+  "butter chicken": "/food-items/butter_chicken.jpg",
+  "egg masala": "/food-items/egg_masala.jpg",
+  "chakli": "/food-items/chakli.jpg",
+  "methi khakhra": "/food-items/methi_khakhra.jpg",
+  "poha chivda": "/food-items/poha_chivda.jpg",
+  "executive veg meal box": "/food-items/executive_veg_meal_box.jpg",
 };
 
 export async function autoFillStudioImages(existingItems = []) {
