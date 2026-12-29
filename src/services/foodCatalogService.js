@@ -342,6 +342,21 @@ export const STUDIO_IMAGE_BY_DISH_NAME = {
   "methi khakhra": "/food-items/methi_khakhra.jpg",
   "poha chivda": "/food-items/poha_chivda.jpg",
   "executive veg meal box": "/food-items/executive_veg_meal_box.jpg",
+  "office snacks combo box": "/food-items/office_snacks_combo_box.jpg",
+  "veg dum biryani": "/food-items/veg_dum_biryani.jpg",
+  "chicken dum biryani": "/food-items/chicken_dum_biryani.jpg",
+  "cold coffee": "/food-items/cold_coffee.jpg",
+  "veg cheese grilled sandwich": "/food-items/veg_cheese_grilled_sandwich.jpg",
+  "sabudana vada": "/food-items/sabudana_vada.jpg",
+  "upvas thalipeeth": "/food-items/upvas_thalipeeth.jpg",
+  "veg hakka noodles": "/food-items/veg_hakka_noodles.jpg",
+  "veg manchurian": "/food-items/veg_manchurian.jpg",
+  "eggless chocolate truffle cake": "/food-items/eggless_chocolate_truffle_cake.jpg",
+  "homemade banana walnut loaf": "/food-items/homemade_banana_walnut_loaf.jpg",
+  "puran poli": "/food-items/puran_poli.jpg",
+  "ukadiche modak": "/food-items/ukadiche_modak.jpg",
+  "mini cheese paratha": "/food-items/mini_cheese_paratha.jpg",
+  "sweet corn & cheese bowl": "/food-items/sweet_corn_cheese_bowl.jpg",
 };
 
 export async function autoFillStudioImages(existingItems = []) {
