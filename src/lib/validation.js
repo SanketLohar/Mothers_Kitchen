@@ -95,12 +95,21 @@ export function validateChefForm(formData, { editingChef = null, existingUsers =
     }
   }
 
-  // 4. Mobile Number (Mandatory, exact 10 digits starting with 6-9; allowed across chef & seller)
+  // 4. Mobile Number (Mandatory, exact 10 digits starting with 6-9; unique across role === "delivery")
   const cleanMobile = sanitizeMobileInput(formData.mobileNumber);
   if (!String(formData.mobileNumber || "").trim()) {
     errors.mobileNumber = "Mobile number is required.";
   } else if (!INDIAN_MOBILE_REGEX.test(cleanMobile)) {
     errors.mobileNumber = "Enter a valid 10-digit Indian mobile number starting with 6–9.";
+  } else if (normalizedRole === "delivery") {
+    const dupDeliveryMobile = existingUsers.find((u) => {
+      if (u.id === currentId || u.role !== "delivery") return false;
+      const existingMob = sanitizeMobileInput(u.loginMobile || u.mobileNumber);
+      return existingMob && existingMob === cleanMobile;
+    });
+    if (dupDeliveryMobile) {
+      errors.mobileNumber = `This mobile number is already registered with delivery agent ${dupDeliveryMobile.fullName || dupDeliveryMobile.id}.`;
+    }
   }
 
   // 5. FSSAI Number (Mandatory 14 digits for Chefs - Home & Restaurant) vs Aadhar (Optional 12 digits for Sellers)

@@ -136,6 +136,12 @@ service cloud.firestore {
       }
     }
 
+    // Delivery Agent Access Control
+    match /delivery_agent_access/{agentId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin() || isActiveSubAdmin();
+    }
+
     match /{path=**}/marketplace_highlights/{highlightId} {
       allow read: if true;
       allow write: if isSuperAdmin() || isAuthenticated();

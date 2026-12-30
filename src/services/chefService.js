@@ -389,8 +389,8 @@ export async function createChef(data) {
     idCardNumber: data.idCardNumber?.trim() || "",
     photoUrl: data.photoUrl || "",
     idCardUrl: data.idCardUrl || "",
-    // Two clean status fields — all legacy fields removed
-    isActive: true,              // mobile app: user activates/deactivates themselves
+    // Two clean status fields — delivery agents start offline (isActive: false) until they toggle Online in app
+    isActive: role === "delivery" ? false : true,
     isDeactivatedByAdmin: false, // admin dashboard: blocks user even if isActive is true
     rating: 5.0,
     ordersToday: 0,
@@ -406,6 +406,18 @@ export async function createChef(data) {
   syncChefToSocieties(userId, userDocData, assignedSocieties, baseSociety).catch((syncErr) =>
     console.warn("Background syncChefToSocieties warning:", syncErr)
   );
+
+  if (userDocData.role === "delivery") {
+    setDoc(
+      doc(db, "delivery_agent_access", userId),
+      {
+        uid: userDocData.authUid || "",
+        enabled: true,
+        credentialNotBefore: Math.floor(Date.now() / 1000),
+      },
+      { merge: true }
+    ).catch((err) => console.warn("delivery_agent_access create warning:", err));
+  }
 
   if (userDocData.chefType === "restaurant") {
     upsertRestaurantSubscription(userId, {
@@ -529,6 +541,18 @@ export async function updateChef(chefId, data) {
   if (data.aadharNumber !== undefined) updatePayload.aadharNumber = data.aadharNumber;
 
   await updateDoc(docRef, updatePayload);
+
+  if (updatePayload.role === "delivery") {
+    const isEnabled = !updatePayload.isDeactivatedByAdmin;
+    setDoc(
+      doc(db, "delivery_agent_access", chefId),
+      {
+        enabled: isEnabled,
+        ...(isEnabled ? { credentialNotBefore: Math.floor(Date.now() / 1000) } : {}),
+      },
+      { merge: true }
+    ).catch((err) => console.warn("delivery_agent_access update warning:", err));
+  }
 
   // Sync into subcollections under matching societies in background
   syncChefToSocieties(chefId, updatePayload, assignedSocieties, baseSociety).catch((syncErr) =>
