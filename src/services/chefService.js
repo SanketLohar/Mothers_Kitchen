@@ -544,11 +544,13 @@ export async function updateChef(chefId, data) {
 
   if (updatePayload.role === "delivery") {
     const isEnabled = !updatePayload.isDeactivatedByAdmin;
+    const isPasswordReset = Boolean(data.defaultPassword && data.defaultPassword !== "••••••••");
+    const shouldBumpNotBefore = isEnabled && (isPasswordReset || data.isDeactivatedByAdmin === false);
     setDoc(
       doc(db, "delivery_agent_access", chefId),
       {
         enabled: isEnabled,
-        ...(isEnabled ? { credentialNotBefore: Math.floor(Date.now() / 1000) } : {}),
+        ...(shouldBumpNotBefore ? { credentialNotBefore: Math.floor(Date.now() / 1000) } : {}),
       },
       { merge: true }
     ).catch((err) => console.warn("delivery_agent_access update warning:", err));
