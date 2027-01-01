@@ -298,6 +298,22 @@ export async function toggleSocietyStatus(societyId, newStatus) {
   });
 }
 
+export async function updateSocietyDownStatus(societyId, { isDown, downReason = "" }) {
+  if (!isFirebaseConfigured || !db) {
+    throw new Error("Firebase is not configured.");
+  }
+
+  const owner = getCurrentAdminOwner();
+  const docRef = doc(db, COLLECTION_NAME, societyId);
+  return await updateDoc(docRef, {
+    isDown: Boolean(isDown),
+    downReason: isDown ? String(downReason || "").trim() : "",
+    downUpdatedBy: owner.email || "",
+    downUpdatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 /**
  * Deletes a Society document.
  */

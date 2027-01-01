@@ -75,6 +75,7 @@ import {
   createSociety,
   updateSociety,
   toggleSocietyStatus,
+  updateSocietyDownStatus,
   deleteSociety,
   generateSocietyId,
 } from "@/services/societyService";
@@ -204,6 +205,10 @@ export function SocietyManagementPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingSociety, setEditingSociety] = useState(null);
   const [deleteSocietyId, setDeleteSocietyId] = useState(null);
+  const [downTarget, setDownTarget] = useState(null);
+  const [downReasonChoice, setDownReasonChoice] = useState("Under Maintenance");
+  const [customDownReason, setCustomDownReason] = useState("");
+  const [isSavingDown, setIsSavingDown] = useState(false);
   const [viewingSociety, setViewingSociety] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -832,13 +837,14 @@ export function SocietyManagementPage() {
               <TableHead>City</TableHead>
               <TableHead>Wings & Floors</TableHead>
               <TableHead className="w-36">Status</TableHead>
+              <TableHead className="w-44">App Down</TableHead>
               <TableHead className="w-28 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {paginatedSocieties.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
+                <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
                   No societies match your search criteria.
                 </TableCell>
               </TableRow>
@@ -887,6 +893,37 @@ export function SocietyManagementPage() {
                       <Badge variant={soc.status === "enabled" ? "success" : "destructive"}>
                         {soc.status === "enabled" ? "Enabled" : "Disabled"}
                       </Badge>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          checked={Boolean(soc.isDown)}
+                          onCheckedChange={async (checked) => {
+                            if (checked) {
+                              setDownTarget(soc);
+                              setDownReasonChoice("Under Maintenance");
+                              setCustomDownReason("");
+                            } else {
+                              try {
+                                await updateSocietyDownStatus(soc.id, { isDown: false, downReason: "" });
+                                toast.success(`${toTitleCase(soc.name)} is back online.`);
+                              } catch (err) {
+                                toast.error(err.message || "Failed to bring society online.");
+                              }
+                            }
+                          }}
+                        />
+                        <Badge variant={soc.isDown ? "destructive" : "secondary"} className="text-[11px]">
+                          {soc.isDown ? "Down" : "Live"}
+                        </Badge>
+                      </div>
+                      {soc.isDown && soc.downReason && (
+                        <span className="text-[11px] text-rose-700 font-medium truncate max-w-[160px]" title={soc.downReason}>
+                          {soc.downReason}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
@@ -1510,6 +1547,88 @@ export function SocietyManagementPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setViewingSociety(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Society Down Reason Modal */}
+      <Dialog open={Boolean(downTarget)} onOpenChange={(open) => !open && !isSavingDown && setDownTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">
+              Mark Society as Down — {toTitleCase(downTarget?.name || "")}
+            </DialogTitle>
+            <DialogDescription>
+              Choose the message customers will see in the app while this society is temporarily paused.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2.5 py-2">
+            {[
+              "Under Maintenance",
+              "Temporarily Unavailable — Back Soon",
+              "Kitchens Currently At Full Capacity",
+              "__custom__",
+            ].map((opt) => (
+              <label
+                key={opt}
+                className={`flex items-center gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs font-semibold transition-all ${
+                  downReasonChoice === opt
+                    ? "border-primary bg-primary/5 text-primary"
+                    : "border-border hover:bg-muted/40 text-foreground"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="downReason"
+                  checked={downReasonChoice === opt}
+                  onChange={() => setDownReasonChoice(opt)}
+                  className="accent-primary"
+                />
+                <span>{opt === "__custom__" ? "Custom Reason (Type your own)" : opt}</span>
+              </label>
+            ))}
+            {downReasonChoice === "__custom__" && (
+              <Input
+                placeholder="e.g. Festival break — resuming tomorrow at 8 AM"
+                value={customDownReason}
+                onChange={(e) => setCustomDownReason(e.target.value)}
+                maxLength={120}
+                className="text-xs"
+              />
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" size="sm" onClick={() => setDownTarget(null)} disabled={isSavingDown}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={isSavingDown}
+              onClick={async () => {
+                const finalReason =
+                  downReasonChoice === "__custom__" ? customDownReason.trim() : downReasonChoice;
+                if (!finalReason) {
+                  toast.error("Please enter a custom reason.");
+                  return;
+                }
+                setIsSavingDown(true);
+                try {
+                  await updateSocietyDownStatus(downTarget.id, {
+                    isDown: true,
+                    downReason: finalReason,
+                  });
+                  toast.success(`${toTitleCase(downTarget.name)} marked as down.`);
+                  setDownTarget(null);
+                } catch (err) {
+                  toast.error(err.message || "Failed to update society status.");
+                } finally {
+                  setIsSavingDown(false);
+                }
+              }}
+            >
+              {isSavingDown ? "Saving..." : "Confirm & Mark Down"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
