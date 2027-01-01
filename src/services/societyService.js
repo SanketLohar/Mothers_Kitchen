@@ -239,6 +239,8 @@ export async function createSociety(data) {
     city: data.city.trim(),
     status: data.status || "enabled",
     isEnabled: data.status !== "disabled",
+    isDown: false,
+    downReason: "",
     numberOfWings: data.wings?.length || Number(data.numberOfWings || 0),
     wings: data.wings || [],
     totalChefs: Number(data.totalChefs || 0),
